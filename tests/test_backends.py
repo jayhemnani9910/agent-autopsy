@@ -164,8 +164,10 @@ def test_gemini_thinking_level(monkeypatch):
         return {"candidates": [{"content": {"parts": [{"text": "x"}]}}], "usageMetadata": {}}
 
     monkeypatch.setattr(backends, "post_json", fake_post)
-    GeminiBackend("g", ModelConfig(free=True, thinking_level="minimal")).complete(MSGS, 10)
+    GeminiBackend(
+        "g", ModelConfig(free=True, thinking_level="minimal", thinking_headroom=90)
+    ).complete(MSGS, 10)
     assert seen["body"]["generationConfig"] == {
-        "maxOutputTokens": 10,
+        "maxOutputTokens": 100,
         "thinkingConfig": {"thinkingLevel": "minimal"},
     }

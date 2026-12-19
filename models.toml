@@ -43,6 +43,8 @@ free = true
 rpm = 5
 rpd = 20
 rpd_reset_tz = "America/Los_Angeles"
+thinking_level = "low"  # "minimal" is rejected (HTTP 400) on this model
+thinking_headroom = 4096
 
 [models."gemini:gemini-3.6-flash"]
 free = true

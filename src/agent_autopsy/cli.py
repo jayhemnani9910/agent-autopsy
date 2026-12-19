@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import time
@@ -60,6 +61,10 @@ def _run_id(name: str, args) -> str:
         run_id += "-" + re.sub(r"[^A-Za-z0-9.]+", "_", args.model)
         if args.no_ground_truth:
             run_id += "-nogt"
+    if args.ids:
+        run_id += "-ids" + hashlib.sha256(args.ids.encode()).hexdigest()[:8]
+    if args.limit is not None:
+        run_id += f"-limit{args.limit}"
     return run_id
 
 
@@ -77,7 +82,11 @@ def cmd_eval(args) -> None:
     ledger = args.out / "ledger.jsonl"
     rows = []
     for name in names:
-        traces = load(name, args.data_dir)[: args.limit]
+        traces = load(name, args.data_dir)
+        if args.ids:
+            wanted = set(args.ids.split(","))
+            traces = [t for t in traces if t.id in wanted]
+        traces = traces[: args.limit]
         vocab = metrics.category_vocab(traces)
         run_id = _run_id(name, args)
         run_dir = args.out / run_id
@@ -135,6 +144,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--model", default="fake", help="provider:model for LLM methods")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--limit", type=int, default=None)
+    p.add_argument("--ids", help="comma-separated trace ids to run, default: all")
     p.add_argument(
         "--no-ground-truth", action="store_true", help="hide the task's correct answer from the LLM"
     )

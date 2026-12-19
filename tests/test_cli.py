@@ -84,3 +84,24 @@ def test_quota_stop_exits_2_and_keeps_partial(tmp_path):
     run = tmp_path / "whowhen-ag-binary_search-fake"
     assert (run / "predictions.partial.jsonl").exists()
     assert not (run / "metrics.json").exists()
+
+
+def test_ids_filter(tmp_path):
+    main(
+        [
+            "--data-dir",
+            str(FIX),
+            "eval",
+            "--dataset",
+            "mast",
+            "--method",
+            "last_agent",
+            "--ids",
+            "ChatDev-ProgramDev-3-1",
+            "--out",
+            str(tmp_path),
+        ]
+    )
+    (run,) = tmp_path.glob("mast-last_agent-ids*")  # a subset never overwrites a full run
+    lines = (run / "predictions.jsonl").read_text().splitlines()
+    assert [json.loads(x)["trace_id"] for x in lines] == ["ChatDev-ProgramDev-3-1"]

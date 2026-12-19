@@ -73,7 +73,8 @@ class GeminiBackend:
 
     def complete(self, messages: list[dict], max_tokens: int) -> Completion:
         system, rest = _split_system(messages)
-        gen: dict = {"maxOutputTokens": max_tokens + (self._cfg.thinking_budget or 0)}
+        extra = (self._cfg.thinking_budget or 0) + (self._cfg.thinking_headroom or 0)
+        gen: dict = {"maxOutputTokens": max_tokens + extra}
         if self._cfg.thinking_budget is not None:
             gen["thinkingConfig"] = {"thinkingBudget": self._cfg.thinking_budget}
         if self._cfg.thinking_level is not None:

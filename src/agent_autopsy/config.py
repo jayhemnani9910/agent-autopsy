@@ -21,6 +21,7 @@ class ModelConfig:
     think: bool | None = None  # ollama: let thinking models think
     thinking_budget: int | None = None  # gemini: thinking tokens, added to the output limit
     thinking_level: str | None = None  # gemini 3: "minimal", "low", "high"
+    thinking_headroom: int | None = None  # gemini: extra output tokens for thinking
     max_retries: int = 5
 
 
