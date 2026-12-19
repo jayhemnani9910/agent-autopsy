@@ -49,3 +49,83 @@ def test_unchanged_replay_reproduces_failure():
     assert run["task_id"] == full["trajectory_id"]
     assert run["reward"] == 0.0
     assert replay_reward(run["info"]["task"], logged_actions(run["traj"])) == 0.0
+
+
+def _scripted(traj, k):
+    """A fake LLM that replays the logged suffix from k: agent actions and user turns."""
+    from agent_autopsy.tau_replay import USER_OPENING
+
+    agent_out, user_out = [], []
+    for m in traj[k:]:
+        if m["role"] == "assistant":
+            for call in m.get("tool_calls") or []:
+                fn = call["function"]
+                agent_out.append(
+                    json.dumps({"name": fn["name"], "arguments": json.loads(fn["arguments"])})
+                )
+            if not m.get("tool_calls") and m.get("content"):
+                agent_out.append(
+                    json.dumps({"name": "respond", "arguments": {"content": m["content"]}})
+                )
+        elif m["role"] == "user":
+            user_out.append(m["content"])
+    user_out.append("###STOP###")
+
+    def llm(messages, max_tokens):
+        if messages[1]["content"] == USER_OPENING:  # the user simulator's history
+            return user_out.pop(0)
+        return "Action:\n" + agent_out.pop(0)
+
+    return llm, agent_out
+
+
+def _last_write(traj):
+    return max(
+        i
+        for i, m in enumerate(traj)
+        if m["role"] == "assistant"
+        and any(not c["function"]["name"].startswith(READ_ONLY) for c in m.get("tool_calls") or [])
+    )
+
+
+def test_resume_with_the_logged_suffix_reproduces_success():
+    from agent_autopsy.tau_replay import resume
+
+    run = json.loads((FIX / "tau_success_40.json").read_text())
+    k = _last_write(run["traj"])
+    llm, left = _scripted(run["traj"], k)
+    assert resume(run["info"]["task"], run["traj"], k, llm) == 1.0
+    assert left == []  # every scripted agent action was used
+
+
+def test_resume_that_skips_the_write_fails():
+    from agent_autopsy.tau_replay import resume
+
+    run = json.loads((FIX / "tau_success_40.json").read_text())
+    traj = run["traj"]
+    k = _last_write(traj)
+    llm, _ = _scripted(traj[:k] + traj[k + 2 :], k)  # drop the write and its tool output
+    assert resume(run["info"]["task"], traj, k, llm) == 0.0
+
+
+def test_resume_at_a_tool_output_starts_at_its_call():
+    from agent_autopsy.tau_replay import resume
+
+    run = json.loads((FIX / "tau_success_40.json").read_text())
+    k = _last_write(run["traj"])
+    llm, left = _scripted(run["traj"], k)
+    assert resume(run["info"]["task"], run["traj"], k + 1, llm) == 1.0
+    assert left == []
+
+
+def test_agent_action_parsing():
+    from agent_autopsy.tau_replay import _agent_action
+
+    assert _agent_action(
+        'Thought\nAction:\n{"name": "get_user_details", "arguments": {"a": 1}}'
+    ) == (
+        "get_user_details",
+        {"a": 1},
+    )
+    assert _agent_action('Action:\n```json\n{"name": "x", "arguments": {}}\n```') == ("x", {})
+    assert _agent_action("Sure, one moment.") == ("respond", {"content": "Sure, one moment."})

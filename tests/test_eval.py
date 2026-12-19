@@ -6,6 +6,7 @@ from agent_autopsy.eval import (
     category_f1,
     category_metrics,
     evaluate,
+    paired_bootstrap_diff,
     upstream_substring_metrics,
 )
 from agent_autopsy.methods import Prediction
@@ -137,3 +138,15 @@ def test_bootstrap_ci_keeps_pairs_for_a_gap():
 def test_bootstrap_ci_rejects_a_stat_that_is_never_defined():
     with pytest.raises(ValueError):
         bootstrap_ci([trace([])], [Prediction(None, None)], lambda ts, ps: None, n=10)
+
+
+def test_paired_bootstrap_diff_sees_a_consistent_edge():
+    traces = [trace([Label("A0", 3)], tid=str(i)) for i in range(30)]
+    a = [Prediction("A0", 3 if i % 2 == 0 else 1) for i in range(30)]  # 15/30
+    b = [Prediction("A0", 3 if i % 6 == 0 else 1) for i in range(30)]  # 5/30, subset of a
+    out = paired_bootstrap_diff(traces, a, b, n=500)
+    assert out["diff"] == pytest.approx(1 / 3)
+    assert 0 < out["ci"][0] < out["ci"][1]
+    assert out["p_a_not_better"] < 0.01
+    same = paired_bootstrap_diff(traces, a, a, n=100)
+    assert same["diff"] == 0 and same["ci"] == (0, 0) and same["p_a_not_better"] == 1

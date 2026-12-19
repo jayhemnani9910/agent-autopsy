@@ -166,3 +166,41 @@ def bootstrap_ci(
     lo = values[int(tail * (len(values) - 1))]
     hi = values[int(round((1 - tail) * (len(values) - 1)))]
     return lo, hi
+
+
+def paired_bootstrap_diff(
+    traces: Sequence[Trace],
+    preds_a: Sequence[Prediction],
+    preds_b: Sequence[Prediction],
+    metric: str = "step_acc",
+    n: int = 2000,
+    seed: int = 0,
+    level: float = 0.95,
+) -> dict:
+    """Difference a - b of an attribution metric, with a CI from resampling traces once for
+    both methods, and the share of resamples where a is not better (a one-sided p-value)."""
+    pairs = list(zip(preds_a, preds_b, strict=True))
+
+    def diff(ts, ps):
+        a = attribution_metrics(ts, [p for p, _ in ps])[metric]
+        b = attribution_metrics(ts, [q for _, q in ps])[metric]
+        return None if a is None or b is None else a - b
+
+    rng = random.Random(seed)
+    k = len(traces)
+    values = []
+    for _ in range(n):
+        idx = [rng.randrange(k) for _ in range(k)]
+        v = diff([traces[i] for i in idx], [pairs[i] for i in idx])
+        if v is not None:
+            values.append(v)
+    values.sort()
+    tail = (1 - level) / 2
+    return {
+        "diff": diff(traces, pairs),
+        "ci": (
+            values[int(tail * (len(values) - 1))],
+            values[int(round((1 - tail) * (len(values) - 1)))],
+        ),
+        "p_a_not_better": sum(v <= 0 for v in values) / len(values),
+    }
