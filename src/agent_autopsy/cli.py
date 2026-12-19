@@ -15,7 +15,15 @@ from agent_autopsy.backends import get_backend
 from agent_autopsy.config import load_config, load_dotenv
 from agent_autopsy.llm import LLM, BudgetExceeded, ContextTooLong, QuotaExhausted, summarize_ledger
 from agent_autopsy.loaders import DATASETS, load
-from agent_autopsy.methods import LLM_METHODS, METHODS, Prediction, baselines, whowhen
+from agent_autopsy.methods import (
+    AUTOPSY_METHODS,
+    LLM_METHODS,
+    METHODS,
+    Prediction,
+    baselines,
+    whowhen,
+)
+from agent_autopsy.methods.autopsy import autopsy
 from agent_autopsy.schema import Trace
 from agent_autopsy.stats import dataset_stats
 
@@ -42,6 +50,8 @@ def _predict(method: str, trace: Trace, llm: LLM | None, vocab: list[str], args)
         return baselines.last_agent(trace)
     assert llm is not None
     gt = not args.no_ground_truth
+    if method in AUTOPSY_METHODS:
+        return autopsy(trace, llm, AUTOPSY_METHODS[method], with_ground_truth=gt, categories=vocab)
     if method == "all_at_once":
         return whowhen.all_at_once(trace, llm, with_ground_truth=gt)
     if method == "step_by_step":

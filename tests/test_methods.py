@@ -44,6 +44,23 @@ def test_parse_all_at_once_upstream_format():
     assert parse_all_at_once("no idea").step is None
 
 
+def test_parse_all_at_once_fallback_for_loose_formats():
+    agents = ["DataAnalysis_Expert", "Analysis_Expert", "Verifier"]
+    cases = {
+        "Agent Analysis_Expert:\nStep 4:\nReason": ("Analysis_Expert", 4),
+        "DataAnalysis_Expert: 2  \nReason for Mistake: x": ("DataAnalysis_Expert", 2),
+        "Verifier\n 7\n Verifier trusted a bad count": ("Verifier", 7),
+        "1. **The agent**: `Verifier`\n2. **Step Number**: 3": ("Verifier", 3),
+    }
+    for text, want in cases.items():
+        p = parse_all_at_once(text, agents)
+        assert (p.agent, p.step) == want, text
+    # strict format wins over the fallback, and nothing is guessed without known agents
+    p = parse_all_at_once("Agent Name: Verifier\nStep Number: 9\nVerifier step 2", agents)
+    assert (p.agent, p.step) == ("Verifier", 9)
+    assert parse_all_at_once("Verifier did it").agent is None
+
+
 def test_all_at_once_prompt_and_ground_truth_toggle():
     fake = FakeLLM(["Agent Name: Coder\nStep Number: 5\nReason for Mistake: wrong sum"])
     p = all_at_once(make_trace(), LLM(fake))

@@ -62,17 +62,38 @@ def all_at_once(trace: Trace, llm: LLM, with_ground_truth: bool = True) -> Predi
         },
         {"role": "user", "content": prompt},
     ]
-    return parse_all_at_once(llm(messages, MAX_TOKENS))
+    return parse_all_at_once(llm(messages, MAX_TOKENS), agents=trace.agents)
 
 
-def parse_all_at_once(text: str) -> Prediction:
-    """Same regexes as upstream evaluate.py."""
+def parse_all_at_once(text: str, agents: list[str] = ()) -> Prediction:
+    """Same regexes as upstream evaluate.py; if one misses, a lenient fallback.
+
+    Small models often drop the exact labels ("Agent X / Step 1", bare names, markdown). The
+    fallback strips markdown, takes the first mention of a known agent, and the first number
+    after "step" (or a number alone on one of the first lines). Upstream-format answers parse
+    exactly as before.
+    """
     agent = re.search(r"Agent Name:\s*([\w_]+)", text, re.IGNORECASE)
     step = re.search(r"Step Number:\s*(\d+)", text, re.IGNORECASE)
     reason = re.search(r"Reason for Mistake:\s*(.*)", text, re.IGNORECASE | re.DOTALL)
+    agent_name = agent.group(1) if agent else None
+    step_no = int(step.group(1)) if step else None
+    head = re.sub(r"[*`#]", "", text)[:600]
+    if agent_name is None and agents:
+        hits = [
+            (m.start(), a)
+            for a in agents
+            if (m := re.search(rf"(?<!\w){re.escape(a)}(?!\w)", head))
+        ]
+        agent_name = min(hits)[1] if hits else None
+    if step_no is None:
+        m = re.search(r"\bstep(?: number)?\s*[:#]?\s*(\d+)", head, re.IGNORECASE) or re.search(
+            r"^\W*[\w ]*?:?\s*(\d+)\s*$", "\n".join(head.splitlines()[:3]), re.MULTILINE
+        )
+        step_no = int(m.group(1)) if m else None
     return Prediction(
-        agent=agent.group(1) if agent else None,
-        step=int(step.group(1)) if step else None,
+        agent=agent_name,
+        step=step_no,
         reason=reason.group(1).strip() if reason else "",
         raw=text,
     )

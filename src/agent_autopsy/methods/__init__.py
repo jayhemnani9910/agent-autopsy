@@ -14,5 +14,6 @@ class Prediction:
     raw: str = ""
 
 
-METHODS = ["random", "last_agent", "all_at_once", "step_by_step", "binary_search"]
-LLM_METHODS = {"all_at_once", "step_by_step", "binary_search"}
+AUTOPSY_METHODS = {"autopsy": "A", "autopsy_b": "B", "autopsy_c": "C", "autopsy_d": "D"}
+METHODS = ["random", "last_agent", "all_at_once", "step_by_step", "binary_search", *AUTOPSY_METHODS]
+LLM_METHODS = {"all_at_once", "step_by_step", "binary_search", *AUTOPSY_METHODS}
