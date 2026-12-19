@@ -1,0 +1,113 @@
+{
+ "trace_id": "0035f455b3ff2295167a844f04d85d34",
+ "spans": [
+  {
+   "span_id": "77fb7128d6f04862",
+   "span_name": "main",
+   "timestamp": "2025-03-19T16:32:08.062589Z",
+   "span_attributes": {},
+   "child_spans": [
+    {
+     "span_id": "6dd9e2d6d5e2fe6b",
+     "span_name": "get_examples_to_answer",
+     "timestamp": "2025-03-19T16:32:08.523517Z",
+     "span_attributes": {},
+     "child_spans": []
+    },
+    {
+     "span_id": "c12b564639302005",
+     "span_name": "answer_single_question",
+     "timestamp": "2025-03-19T16:32:08.555503Z",
+     "span_attributes": {},
+     "child_spans": [
+      {
+       "span_id": "a6fa26f0e16d751c",
+       "span_name": "create_agent_hierarchy",
+       "timestamp": "2025-03-19T16:32:08.555793Z",
+       "span_attributes": {},
+       "child_spans": []
+      },
+      {
+       "span_id": "195e4d5039d9ed74",
+       "span_name": "CodeAgent.run",
+       "timestamp": "2025-03-19T16:32:08.571462Z",
+       "span_attributes": {
+        "input.value": "{\"task\": \"You have one question to answer. It is paramount that you provide a correct answer.\\nGive it all you can: I know for a fact that you have access to al...",
+        "openinference.span.kind": "AGENT",
+        "output.value": "33149"
+       },
+       "child_spans": [
+        {
+         "span_id": "e32a2a33a464cb54",
+         "span_name": "LiteLLMModel.__call__",
+         "timestamp": "2025-03-19T16:32:08.575528Z",
+         "span_attributes": {
+          "input.value": "{\"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"Below I will present you a task.\\n\\nYou will now build a comprehensive preparatory survey o...",
+          "openinference.span.kind": "LLM",
+          "output.value": "{\"role\": \"assistant\", \"content\": \"### 1. Facts given in the task\\n\\u2022 The inquiry is about species that became invasive after pet owners released them.  \\n\\u..."
+         },
+         "child_spans": []
+        },
+        {
+         "span_id": "98fa1dda65ab168b",
+         "span_name": "LiteLLMModel.__call__",
+         "timestamp": "2025-03-19T16:32:20.255862Z",
+         "span_attributes": {
+          "input.value": "{\"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"You are a world expert at making efficient plans to solve any task using a set of carefully...",
+          "openinference.span.kind": "LLM",
+          "output.value": "{\"role\": \"assistant\", \"content\": \"1. Confirm that the species in question is indeed the clownfish popularized by Finding Nemo.  \\n2. Use the search_agent to ret..."
+         },
+         "child_spans": []
+        },
+        {
+         "span_id": "2f5bc0fdc71c99df",
+         "span_name": "Step 1",
+         "timestamp": "2025-03-19T16:32:36.482326Z",
+         "span_attributes": {
+          "input.value": "{\"memory_step\": \"ActionStep(model_input_messages=None, tool_calls=None, start_time=1742401928.575003, end_time=None, step_number=1, error=None, duration=None, m...",
+          "openinference.span.kind": "CHAIN",
+          "output.value": "Execution logs:\nLast output from code snippet:\n33149"
+         },
+         "child_spans": [
+          {
+           "span_id": "bc20feefb97e11e5",
+           "span_name": "LiteLLMModel.__call__",
+           "timestamp": "2025-03-19T16:32:36.482714Z",
+           "span_attributes": {
+            "input.value": "{\"messages\": [{\"role\": \"system\", \"content\": [{\"type\": \"text\", \"text\": \"You are an expert assistant who can solve any task using code blobs. You will be given a ...",
+            "openinference.span.kind": "LLM",
+            "output.value": "{\"role\": \"assistant\", \"content\": \"Thought: The task asks for the USGS record for a nonnative occurrence \\u2013 before 2020 \\u2013 of the clownfish popularized b..."
+           },
+           "child_spans": []
+          },
+          {
+           "span_id": "193693565e6dc4d0",
+           "span_name": "FinalAnswerTool",
+           "timestamp": "2025-03-19T16:33:38.435385Z",
+           "span_attributes": {
+            "input.value": "{\"args\": [\"33149\"], \"sanitize_inputs_outputs\": false, \"kwargs\": {}}",
+            "openinference.span.kind": "TOOL"
+           },
+           "child_spans": []
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "span_id": "97268e3854c7a045",
+       "span_name": "LiteLLMModel.__call__",
+       "timestamp": "2025-03-19T16:33:38.435953Z",
+       "span_attributes": {
+        "input.value": "{\"messages\": [{\"role\": \"system\", \"content\": [{\"type\": \"text\", \"text\": \"Earlier you were asked the following:\\n\\nYou have one question to answer. It is paramount...",
+        "openinference.span.kind": "LLM",
+        "output.value": "{\"role\": \"assistant\", \"content\": \"FINAL ANSWER: 33149\", \"tool_calls\": null}"
+       },
+       "child_spans": []
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

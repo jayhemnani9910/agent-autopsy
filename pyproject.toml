@@ -1,0 +1,32 @@
+[project]
+name = "agent-autopsy"
+version = "0.1.0"
+description = "Find which agent and step caused a failed LLM multi-agent run, and why."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+autopsy = "agent_autopsy.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.13"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# upstream prompts are kept verbatim, one string per line
+"src/agent_autopsy/methods/whowhen.py" = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
