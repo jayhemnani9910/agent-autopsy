@@ -11,6 +11,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from agent_autopsy import eval as metrics
+from agent_autopsy import report
 from agent_autopsy.backends import get_backend
 from agent_autopsy.config import load_config, load_dotenv
 from agent_autopsy.llm import LLM, BudgetExceeded, ContextTooLong, QuotaExhausted, summarize_ledger
@@ -25,6 +26,7 @@ from agent_autopsy.methods import (
 )
 from agent_autopsy.methods.autopsy import autopsy
 from agent_autopsy.schema import Trace
+from agent_autopsy.splits import DEV_SETS, TEST_SETS, WHOWHEN_HC_IN_AGENTRX
 from agent_autopsy.stats import dataset_stats
 
 
@@ -139,6 +141,36 @@ def cmd_eval(args) -> None:
     print(_table(rows))
 
 
+REPORT_METHODS = {
+    "random": "random",
+    "last-agent": "last_agent",
+    "all-at-once": "all_at_once",
+    "B": "autopsy_b",
+}
+
+
+def cmd_report(args) -> None:
+    if args.split == "test":
+        datasets = {name: None for name in TEST_SETS}
+    else:
+        hc = [t.id for t in load("whowhen-hc", args.data_dir) if t.id not in WHOWHEN_HC_IN_AGENTRX]
+        datasets = {name: None for name in DEV_SETS} | {"whowhen-hc": ",".join(hc)}
+    runs = {}
+    for label, method in REPORT_METHODS.items():
+        runs[label] = {}
+        for name, ids in datasets.items():
+            ns = argparse.Namespace(
+                method=method,
+                model=args.model,
+                no_ground_truth=args.no_ground_truth,
+                strict_parse=False,
+                ids=ids,
+                limit=None,
+            )
+            runs[label][name] = _run_id(name, ns)
+    print(report.build(args.out, args.data_dir, runs, "B", "all-at-once", args.n_boot))
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="autopsy")
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
@@ -168,6 +200,14 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--out", type=Path, default=Path("runs"))
     p.add_argument("--config", type=Path, default=Path("models.toml"))
     p.set_defaults(func=cmd_eval)
+
+    p = sub.add_parser("report", help="rebuild the result tables from finished runs")
+    p.add_argument("--split", choices=["dev", "test"], required=True)
+    p.add_argument("--model", required=True, help="provider:model the LLM methods ran with")
+    p.add_argument("--no-ground-truth", action="store_true")
+    p.add_argument("--n-boot", type=int, default=2000, help="resamples per method CI")
+    p.add_argument("--out", type=Path, default=Path("runs"))
+    p.set_defaults(func=cmd_report)
 
     args = parser.parse_args(argv)
     args.func(args)
