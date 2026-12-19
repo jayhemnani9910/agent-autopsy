@@ -97,6 +97,17 @@ class LLM:
         paid = self.cfg.price_in is not None and self.cfg.price_out is not None
         if not self.cfg.free and not paid:
             raise ValueError(f"{backend.model}: paid model without price_in/price_out")
+        if (
+            not self.cfg.free
+            and self.ledger
+            and not self.ledger.exists()
+            and self.cache_dir
+            and any(self.cache_dir.glob("*.json"))
+        ):
+            raise BudgetExceeded(
+                f"{self.ledger} is missing but {self.cache_dir} has results, so past spend is "
+                f"unknown; restore the ledger, or create it empty to reset spend to $0"
+            )
         rows = read_ledger(self.ledger)
         self.spent = sum(r["cost_usd"] or 0.0 for r in rows if not r.get("free"))
         now = clock()

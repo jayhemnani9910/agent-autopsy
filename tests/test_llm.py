@@ -175,3 +175,16 @@ def test_rpd_resets_at_midnight_in_given_timezone(tmp_path):
         llm([{"role": "user", "content": "again"}])
     clock.t += 120  # 00:01 Pacific: a new quota day, though only 2 minutes passed
     assert llm([{"role": "user", "content": "again"}]) == "a"
+
+
+def test_paid_calls_refused_when_ledger_lost_but_cache_remains(tmp_path):
+    ledger, cache = tmp_path / "l.jsonl", tmp_path / "c"
+    LLM(FakeLLM(["a"]), ledger=ledger, cache_dir=cache, cfg=PAID)(MSG)
+    ledger.unlink()
+    with pytest.raises(BudgetExceeded, match="missing"):
+        LLM(FakeLLM(["a"]), ledger=ledger, cache_dir=cache, cfg=PAID)
+    # free models are not affected
+    LLM(FakeLLM(["a"]), ledger=ledger, cache_dir=cache, cfg=ModelConfig(free=True))
+    # an explicit reset: create the ledger empty
+    ledger.touch()
+    assert LLM(FakeLLM(["a"]), ledger=ledger, cache_dir=cache, cfg=PAID).spent == 0.0
