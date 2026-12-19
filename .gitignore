@@ -1,0 +1,19 @@
+# data is downloaded, never committed
+/data/
+/runs/
+.notes/
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# editors / os
+.vscode/
+.idea/
+.DS_Store
