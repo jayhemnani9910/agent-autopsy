@@ -153,3 +153,19 @@ def test_ollama_refuses_prompt_longer_than_context(monkeypatch):
     b = OllamaBackend("m", ModelConfig(free=True, num_ctx=100))
     with pytest.raises(ContextTooLong):
         b.complete([{"role": "user", "content": "x" * 300}], max_tokens=10)
+
+
+def test_gemini_thinking_level(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    seen = {}
+
+    def fake_post(url, body, headers, *a, **kw):
+        seen.update(body=body)
+        return {"candidates": [{"content": {"parts": [{"text": "x"}]}}], "usageMetadata": {}}
+
+    monkeypatch.setattr(backends, "post_json", fake_post)
+    GeminiBackend("g", ModelConfig(free=True, thinking_level="minimal")).complete(MSGS, 10)
+    assert seen["body"]["generationConfig"] == {
+        "maxOutputTokens": 10,
+        "thinkingConfig": {"thinkingLevel": "minimal"},
+    }

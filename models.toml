@@ -19,3 +19,41 @@ think = false
 free = true
 num_ctx = 16384
 think = false
+
+# Gemini free tier, one key. Limits are per project; RPD resets at midnight Pacific.
+[models."gemini:gemini-3.5-flash-lite"]
+free = true
+rpm = 15
+tpm = 250000
+rpd = 500
+rpd_reset_tz = "America/Los_Angeles"
+thinking_level = "minimal"
+
+[models."gemini:gemini-3.1-flash-lite"]
+free = true
+rpm = 15
+tpm = 250000
+rpd = 500
+rpd_reset_tz = "America/Los_Angeles"
+thinking_level = "minimal"
+
+# Spot checks only: 20 requests a day.
+[models."gemini:gemini-3.8-flash"]
+free = true
+rpm = 5
+rpd = 20
+rpd_reset_tz = "America/Los_Angeles"
+
+[models."gemini:gemini-3.6-flash"]
+free = true
+rpm = 5
+rpd = 20
+rpd_reset_tz = "America/Los_Angeles"
+
+# Only 16K tokens/minute: long traces will not fit.
+[models."gemini:gemma-4-31b-it"]
+free = true
+rpm = 30
+tpm = 16000
+rpd = 14400
+rpd_reset_tz = "America/Los_Angeles"

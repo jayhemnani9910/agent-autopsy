@@ -76,6 +76,8 @@ class GeminiBackend:
         gen: dict = {"maxOutputTokens": max_tokens + (self._cfg.thinking_budget or 0)}
         if self._cfg.thinking_budget is not None:
             gen["thinkingConfig"] = {"thinkingBudget": self._cfg.thinking_budget}
+        if self._cfg.thinking_level is not None:
+            gen["thinkingConfig"] = {"thinkingLevel": self._cfg.thinking_level}
         body: dict = {
             "contents": [
                 {

@@ -14,10 +14,13 @@ class ModelConfig:
     price_in: float | None = None  # USD per 1M input tokens
     price_out: float | None = None  # USD per 1M output tokens
     rpm: int | None = None  # requests per minute
-    rpd: int | None = None  # requests per rolling 24 hours
+    rpd: int | None = None  # requests per day
+    rpd_reset_tz: str | None = None  # day starts at midnight here; unset = rolling 24h
+    tpm: int | None = None  # input tokens per minute
     num_ctx: int | None = None  # ollama context window
     think: bool | None = None  # ollama: let thinking models think
     thinking_budget: int | None = None  # gemini: thinking tokens, added to the output limit
+    thinking_level: str | None = None  # gemini 3: "minimal", "low", "high"
     max_retries: int = 5
 
 

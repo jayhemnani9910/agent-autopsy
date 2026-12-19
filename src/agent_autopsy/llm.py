@@ -9,8 +9,10 @@ import time
 from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 from agent_autopsy.config import ModelConfig
 
@@ -98,8 +100,9 @@ class LLM:
         rows = read_ledger(self.ledger)
         self.spent = sum(r["cost_usd"] or 0.0 for r in rows if not r.get("free"))
         now = clock()
+        # (timestamp, input tokens) of real calls to this model in the last day
         self._recent = deque(
-            r["ts"]
+            (r["ts"], r["input_tokens"])
             for r in rows
             if r["model"] == backend.model and not r["cached"] and now - r["ts"] < 86400
         )
@@ -113,10 +116,10 @@ class LLM:
             self._log(cached, 0.0, cached=True)
             return cached.text
         self._check_budget(messages, max_tokens)
-        self._wait_for_rate_limit()
+        self._wait_for_rate_limit(sum(len(m["content"]) for m in messages) // 4)
         start = self._clock()
         result = self.backend.complete(messages, max_tokens)
-        self._recent.append(start)
+        self._recent.append((start, result.input_tokens))
         self._cache_put(key, result)
         self._log(result, self._clock() - start, cached=False)
         return result.text
@@ -137,16 +140,44 @@ class LLM:
                 f"spent ${self.spent:.4f} + est ${est:.4f} would pass the ${self.cap:.2f} cap"
             )
 
-    def _wait_for_rate_limit(self) -> None:
+    def _day_start(self, now: float) -> float:
+        """Start of the current quota day: midnight in `rpd_reset_tz`, else 24h ago."""
+        if not self.cfg.rpd_reset_tz:
+            return now - 86400
+        local = datetime.fromtimestamp(now, ZoneInfo(self.cfg.rpd_reset_tz))
+        return local.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+    def _wait_for_rate_limit(self, est_tokens: int) -> None:
+        """Raise when today's requests are used up; sleep while RPM or TPM would be passed."""
+        cfg = self.cfg
+        if cfg.tpm is not None and est_tokens > cfg.tpm:
+            raise ContextTooLong(f"~{est_tokens} prompt tokens > {cfg.tpm} tokens/minute")
         now = self._clock()
-        while self._recent and now - self._recent[0] >= 86400:
+        while self._recent and now - self._recent[0][0] >= 86400:
             self._recent.popleft()
-        if self.cfg.rpd is not None and len(self._recent) >= self.cfg.rpd:
-            raise QuotaExhausted(f"{self.backend.model}: {self.cfg.rpd} requests in 24h")
-        if self.cfg.rpm is not None:
-            last_minute = [t for t in self._recent if now - t < 60]
-            if len(last_minute) >= self.cfg.rpm:
-                self._sleep(60 - (now - last_minute[-self.cfg.rpm]) + 0.5)
+        if cfg.rpd is not None:
+            today = sum(1 for t, _ in self._recent if t >= self._day_start(now))
+            if today >= cfg.rpd:
+                raise QuotaExhausted(f"{self.backend.model}: {cfg.rpd} requests used today")
+        while True:
+            now = self._clock()
+            minute = [(t, n) for t, n in self._recent if now - t < 60]
+            wait = 0.0
+            if cfg.rpm is not None and len(minute) >= cfg.rpm:
+                wait = 60 - (now - minute[-cfg.rpm][0])
+            if cfg.tpm is not None:
+                excess = sum(n for _, n in minute) + est_tokens - cfg.tpm
+                freed = 0
+                for t, n in minute:  # oldest first: wait until enough tokens age out
+                    if excess <= 0:
+                        break
+                    freed += n
+                    if freed >= excess:
+                        wait = max(wait, 60 - (now - t))
+                        break
+            if wait <= 0:
+                return
+            self._sleep(wait + 0.5)
 
     def _cache_get(self, key: str) -> Completion | None:
         if not self.cache_dir:

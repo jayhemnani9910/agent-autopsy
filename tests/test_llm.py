@@ -4,7 +4,14 @@ import pytest
 
 from agent_autopsy.backends import get_backend
 from agent_autopsy.config import ModelConfig
-from agent_autopsy.llm import LLM, BudgetExceeded, FakeLLM, QuotaExhausted, summarize_ledger
+from agent_autopsy.llm import (
+    LLM,
+    BudgetExceeded,
+    ContextTooLong,
+    FakeLLM,
+    QuotaExhausted,
+    summarize_ledger,
+)
 
 MSG = [{"role": "user", "content": "one two three"}]
 PAID = ModelConfig(price_in=1.0, price_out=2.0)
@@ -136,3 +143,35 @@ def test_get_backend():
     assert get_backend("fake", ModelConfig(free=True)).model == "fake"
     with pytest.raises(ValueError):
         get_backend("openai:gpt-4o", ModelConfig())
+
+
+def test_tpm_waits_for_tokens_to_age_out():
+    clock = Clock()
+    fake = FakeLLM(["a"])  # FakeLLM counts words as input tokens
+    llm = LLM(fake, cfg=ModelConfig(free=True, tpm=100), clock=clock, sleep=clock.sleep)
+    big = [{"role": "user", "content": " ".join(["w"] * 60)}]  # 60 tokens, ~30 by estimate
+    llm(big)
+    clock.t += 10
+    llm([{"role": "user", "content": " ".join(["x"] * 60)}])  # 60 + 30 est <= 100: no wait
+    assert clock.slept == []
+    clock.t += 10
+    llm([{"role": "user", "content": " ".join(["y"] * 60)}])  # 120 + 30 > 100: wait
+    assert clock.slept == [pytest.approx(40.5)]  # until the first call is 60s old
+
+
+def test_prompt_larger_than_tpm_is_refused():
+    llm = LLM(FakeLLM(["a"]), cfg=ModelConfig(free=True, tpm=10))
+    with pytest.raises(ContextTooLong):
+        llm([{"role": "user", "content": "x" * 400}])
+
+
+def test_rpd_resets_at_midnight_in_given_timezone(tmp_path):
+    # 2026-12-19 07:59:00 UTC = 23:59 Pacific (PST, UTC-8)
+    clock = Clock(1797667140.0)
+    cfg = ModelConfig(free=True, rpd=1, rpd_reset_tz="America/Los_Angeles")
+    llm = LLM(FakeLLM(["a"]), cfg=cfg, clock=clock, sleep=clock.sleep)
+    llm(MSG)
+    with pytest.raises(QuotaExhausted):
+        llm([{"role": "user", "content": "again"}])
+    clock.t += 120  # 00:01 Pacific: a new quota day, though only 2 minutes passed
+    assert llm([{"role": "user", "content": "again"}]) == "a"
