@@ -8,7 +8,8 @@ agent names compared by `norm_agent`.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import random
+from collections.abc import Callable, Sequence
 
 from agent_autopsy.methods import Prediction
 from agent_autopsy.schema import Trace, norm_agent
@@ -134,3 +135,34 @@ def evaluate(traces: Sequence[Trace], preds: Sequence[Prediction]) -> dict:
         out["category_micro_f1"] = cats["micro_f1"]
         out["category_macro_f1"] = cats["macro_f1"]
     return out
+
+
+def bootstrap_ci(
+    traces: Sequence[Trace],
+    preds: Sequence[Prediction],
+    stat: Callable[[Sequence[Trace], Sequence[Prediction]], float | None],
+    n: int = 2000,
+    seed: int = 0,
+    level: float = 0.95,
+) -> tuple[float, float]:
+    """Percentile bootstrap CI of `stat`, resampling traces with their predictions.
+
+    Traces and predictions are resampled together, so paired statistics (such as the gap
+    between any-failure and root-cause accuracy) keep their pairing. Resamples where `stat`
+    is undefined (None) are skipped.
+    """
+    rng = random.Random(seed)
+    k = len(traces)
+    values = []
+    for _ in range(n):
+        idx = [rng.randrange(k) for _ in range(k)]
+        v = stat([traces[i] for i in idx], [preds[i] for i in idx])
+        if v is not None:
+            values.append(v)
+    if not values:
+        raise ValueError("stat was undefined on every resample")
+    values.sort()
+    tail = (1 - level) / 2
+    lo = values[int(tail * (len(values) - 1))]
+    hi = values[int(round((1 - tail) * (len(values) - 1)))]
+    return lo, hi

@@ -1,0 +1,12 @@
+{
+ "log_source": "https://github.com/example/MAST/tree/main/traces/demo/run1/0/console_log.txt",
+ "annotation": [
+  {
+   "step": "2",
+   "fail_annotation": "1",
+   "fail_category": "Reasoning Error",
+   "fail_reason": "r2",
+   "ideal_action": ""
+  }
+ ]
+}

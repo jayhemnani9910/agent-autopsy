@@ -7,6 +7,10 @@ license = "MIT"
 requires-python = ">=3.12"
 dependencies = []
 
+[project.optional-dependencies]
+# Executed counterfactuals on tau-bench retail. Heavy (LLM SDKs), so kept out of the core install.
+replay = ["tau-bench @ git+https://github.com/sierra-research/tau-bench@59a200c6d575d595120f1cb70fea53cef0632f6b"]
+
 [project.scripts]
 autopsy = "agent_autopsy.cli:main"
 

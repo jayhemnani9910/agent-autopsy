@@ -22,4 +22,24 @@ else
     https://huggingface.co/datasets/mcemri/MAST-Data/resolve/main/MAD_full_dataset.json
 fi
 
+# MP-Bench (Adobe Research License): per-annotator step labels. Who&When-based entries reuse
+# who_and_when above; the rest point at MAST console logs, fetched here one run at a time.
+clone https://github.com/adobe-research/multi-agent-eval-bench.git mpbench
+python3 -I - "$DATA/mpbench" <<'PY' | while read -r url out; do
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+runs = {json.loads(p.read_text())["log_source"] for p in root.glob("MP-Bench/*/manual/*.json")}
+for src in sorted(r for r in runs if r.endswith("/console_log.txt")):
+    rel = src.split("/tree/main/", 1)[1]
+    base = "https://raw.githubusercontent.com/multi-agent-systems-failure-taxonomy/MAST/main/"
+    for name in ("console_log.txt", "prompt.txt", "expected_answer.txt"):
+        path = rel.rsplit("/", 1)[0] + "/" + name
+        print(base + path, root / "logs" / path)
+PY
+  [ -f "$out" ] && continue
+  mkdir -p "$(dirname "$out")"
+  curl -fsSL --retry 3 -o "$out" "$url" || echo "missing: $url"
+done
+
 echo "done: $DATA"

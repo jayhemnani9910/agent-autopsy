@@ -2,6 +2,7 @@ import pytest
 
 from agent_autopsy.eval import (
     attribution_metrics,
+    bootstrap_ci,
     category_f1,
     category_metrics,
     evaluate,
@@ -98,3 +99,41 @@ def test_upstream_substring_matches_like_the_paper():
     assert m["upstream_substring_agent_acc"] == 1 / 2  # case-sensitive upstream
     exact = attribution_metrics(traces, preds)
     assert exact["step_acc"] == 1 / 2 and exact["agent_acc"] == 2 / 2
+
+
+def _step_acc(ts, ps):
+    return attribution_metrics(ts, ps)["step_acc"]
+
+
+def test_bootstrap_ci_brackets_the_estimate_and_is_reproducible():
+    traces = [trace([Label("A0", i % 10)], tid=str(i)) for i in range(40)]
+    preds = [Prediction("A0", i % 10 if i < 10 else None) for i in range(40)]  # 10/40 right
+    lo, hi = bootstrap_ci(traces, preds, _step_acc, n=500)
+    assert lo < 0.25 < hi
+    assert 0.0 < lo and hi < 0.5
+    assert (lo, hi) == bootstrap_ci(traces, preds, _step_acc, n=500)
+
+
+def test_bootstrap_ci_is_a_point_when_every_trace_agrees():
+    traces = [trace([Label("A0", 3)], tid=str(i)) for i in range(20)]
+    preds = [Prediction("A0", 3)] * 20
+    assert bootstrap_ci(traces, preds, _step_acc, n=200) == (1.0, 1.0)
+
+
+def test_bootstrap_ci_keeps_pairs_for_a_gap():
+    # prediction always hits a symptom (step 7) but never the root (step 2): gap is exactly 1
+    traces = [
+        trace([Label("A0", 2, root_cause=True), Label("A1", 7)], tid=str(i)) for i in range(15)
+    ]
+    preds = [Prediction("A1", 7)] * 15
+
+    def gap(ts, ps):
+        m = attribution_metrics(ts, ps)
+        return m["any_failure_step_acc"] - m["step_acc"]
+
+    assert bootstrap_ci(traces, preds, gap, n=200) == (1.0, 1.0)
+
+
+def test_bootstrap_ci_rejects_a_stat_that_is_never_defined():
+    with pytest.raises(ValueError):
+        bootstrap_ci([trace([])], [Prediction(None, None)], lambda ts, ps: None, n=10)
