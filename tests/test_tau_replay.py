@@ -129,3 +129,33 @@ def test_agent_action_parsing():
     )
     assert _agent_action('Action:\n```json\n{"name": "x", "arguments": {}}\n```') == ("x", {})
     assert _agent_action("Sure, one moment.") == ("respond", {"content": "Sure, one moment."})
+
+
+def test_next_point_skips_tool_outputs():
+    from agent_autopsy.tau_replay import next_point
+
+    traj = [{"role": r} for r in ("system", "user", "assistant", "tool", "tool", "assistant")]
+    assert next_point(traj, 2) == 5
+    assert next_point(traj, 1) == 2
+    assert next_point(traj, 5) is None
+
+
+def test_executed_deltas_compare_redoing_a_step_with_keeping_it(monkeypatch):
+    from agent_autopsy import tau_replay
+
+    traj = [{"role": r} for r in ("system", "user", "assistant", "tool", "assistant", "user")]
+    # redoing from step 2 or earlier fixes the run; from step 4 on it stays failed
+    calls = []
+
+    def fake_resume(task, traj, k, llm, sample, max_steps):
+        calls.append((k, sample))
+        return 1.0 if k <= 2 else 0.0
+
+    monkeypatch.setattr(tau_replay, "resume", fake_resume)
+    monkeypatch.setattr(tau_replay, "replay_reward", lambda task, actions: 0.0)
+    d = tau_replay.executed_deltas({}, traj, [2, 3, 4, 5], llm=None, samples=2)
+    assert d[2] == {"redo": 1.0, "keep": 0.0, "delta": 1.0}
+    assert d[3] == d[2]  # a tool output is redone from the call that made it
+    assert d[4]["delta"] == 0.0
+    assert d[5] == {"redo": 0.0, "keep": 0.0, "delta": 0.0}  # keep = the logged run
+    assert sorted(set(calls)) == [(2, 0), (2, 1), (4, 0), (4, 1), (5, 0), (5, 1)]  # each once

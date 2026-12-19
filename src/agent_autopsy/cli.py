@@ -171,6 +171,63 @@ def cmd_report(args) -> None:
     print(report.build(args.out, args.data_dir, runs, "B", "all-at-once", args.n_boot))
 
 
+def cmd_tau_cf(args) -> None:
+    """Executed counterfactual on the AgentRx tau failures, for the steps B flagged."""
+    from agent_autopsy import tau_replay
+
+    config = load_config(args.config)
+    cfg = config.model(args.model)
+    llm = LLM(
+        get_backend(args.model, cfg),
+        ledger=args.out / "ledger.jsonl",
+        cache_dir=args.out / "cache",
+        cfg=cfg,
+        budget_cap_usd=config.budget_cap_usd,
+    )
+    traces = {t.id: t for t in load("agentrx-tau", args.data_dir)}
+    failed = args.data_dir / "agentrx" / "data" / "tau_retail" / "tau_dataset_failed.json"
+    runs = {str(r["task_id"]): r for r in json.loads(failed.read_text())}
+    preds = [
+        json.loads(line) for line in (args.out / args.symptoms_from / "predictions.jsonl").open()
+    ]
+    run_id = "agentrx-tau-tau_cf-" + re.sub(r"[^A-Za-z0-9.]+", "_", args.model)
+    (args.out / run_id).mkdir(parents=True, exist_ok=True)
+    rows = []
+    for p in preds:
+        trace, run = traces[p["trace_id"]], runs[p["trace_id"]]
+        candidates = [k for k, _ in json.loads(p["raw"])["symptoms"]] or [p["step"]]
+        llm.tag = f"{run_id}/{trace.id}"
+        deltas = tau_replay.executed_deltas(
+            run["info"]["task"], run["traj"], candidates, llm, args.samples, args.max_steps
+        )
+        best = max(candidates, key=lambda k: (deltas[k]["delta"], -candidates.index(k)))
+        rows.append(
+            {
+                "trace_id": trace.id,
+                "root": trace.primary.step,
+                "b_pick": p["step"],
+                "executed_pick": best,
+                "candidates": {str(k): v for k, v in deltas.items()},
+            }
+        )
+        print(json.dumps(rows[-1]), flush=True)
+    with (args.out / run_id / "results.jsonl").open("w") as f:
+        f.writelines(json.dumps(r) + "\n" for r in rows)
+    counts = {
+        "AgentRx root among B's flagged steps": sum(
+            str(r["root"]) in r["candidates"] for r in rows
+        ),
+        "B's pick (earliest flagged) is the root": sum(r["b_pick"] == r["root"] for r in rows),
+        "largest executed delta is the root": sum(r["executed_pick"] == r["root"] for r in rows),
+        "some flagged step has delta > 0": sum(
+            any(c["delta"] > 0 for c in r["candidates"].values()) for r in rows
+        ),
+    }
+    print(f"\n| over {len(rows)} tau failures | runs |\n|---|---|")
+    for name, count in counts.items():
+        print(f"| {name} | {count} |")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="autopsy")
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
@@ -208,6 +265,15 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--n-boot", type=int, default=2000, help="resamples per method CI")
     p.add_argument("--out", type=Path, default=Path("runs"))
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("tau-cf", help="executed counterfactual on the AgentRx tau failures")
+    p.add_argument("--model", required=True, help="provider:model that redoes the runs")
+    p.add_argument("--symptoms-from", required=True, help="run id of an autopsy_b run")
+    p.add_argument("--samples", type=int, default=3)
+    p.add_argument("--max-steps", type=int, default=30)
+    p.add_argument("--out", type=Path, default=Path("runs"))
+    p.add_argument("--config", type=Path, default=Path("models.toml"))
+    p.set_defaults(func=cmd_tau_cf)
 
     args = parser.parse_args(argv)
     args.func(args)

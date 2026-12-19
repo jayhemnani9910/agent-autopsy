@@ -164,3 +164,40 @@ def resume(
         else:
             agent.append({"role": "user", "content": obs})
     return env.calculate_reward().reward
+
+
+def next_point(traj: list[dict], k: int) -> int | None:
+    """The first position after k that `resume` can start from (tool outputs are not), or
+    None when k is the last message."""
+    j = k + 1
+    while j < len(traj) and traj[j]["role"] == "tool":
+        j += 1
+    return j if j < len(traj) else None
+
+
+def executed_deltas(
+    task: dict, traj: list[dict], candidates: list[int], llm, samples: int = 3, max_steps: int = 30
+) -> dict[int, dict]:
+    """For each candidate step k of a failed run, measure its effect on success by running it:
+    the success rate when the model redoes the run from k, minus the rate when it keeps step k
+    as logged and redoes the run from the next step. A large positive delta means step k, as
+    logged, is what made the run fail."""
+    rates: dict[int | None, float] = {}
+
+    def rate(k: int | None) -> float:
+        if k is not None:
+            while k > 0 and traj[k]["role"] == "tool":
+                k -= 1
+        if k not in rates:
+            if k is None:  # nothing left to redo: the run as logged
+                rates[k] = replay_reward(task, logged_actions(traj))
+            else:
+                runs = [resume(task, traj, k, llm, s, max_steps) for s in range(samples)]
+                rates[k] = sum(runs) / samples
+        return rates[k]
+
+    out = {}
+    for k in candidates:
+        redo, keep = rate(k), rate(next_point(traj, k))
+        out[k] = {"redo": redo, "keep": keep, "delta": redo - keep}
+    return out

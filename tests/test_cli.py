@@ -105,3 +105,28 @@ def test_ids_filter(tmp_path):
     (run,) = tmp_path.glob("mast-last_agent-ids*")  # a subset never overwrites a full run
     lines = (run / "predictions.jsonl").read_text().splitlines()
     assert [json.loads(x)["trace_id"] for x in lines] == ["ChatDev-ProgramDev-3-1"]
+
+
+def test_tau_cf_picks_the_flagged_step_with_the_largest_executed_delta(
+    tmp_path, capsys, monkeypatch
+):
+    from agent_autopsy import tau_replay
+
+    run = tmp_path / "b-run"
+    run.mkdir()
+    raw = json.dumps({"symptoms": [[4, "x"], [6, "y"], [9, "z"]]})
+    pred = {"trace_id": "2", "agent": "assistant", "step": 4, "raw": raw}
+    (run / "predictions.jsonl").write_text(json.dumps(pred) + "\n")
+
+    def fake(task, traj, candidates, llm, samples, max_steps):
+        return {k: {"redo": 0.0, "keep": 0.0, "delta": 1.0 if k == 6 else 0.0} for k in candidates}
+
+    monkeypatch.setattr(tau_replay, "executed_deltas", fake)
+    main(["--data-dir", str(FIX), "tau-cf", "--model", "ollama:qwen3.5:9b",
+          "--symptoms-from", "b-run", "--out", str(tmp_path)])  # fmt: skip
+    out = capsys.readouterr().out
+    row = json.loads(out.splitlines()[0])
+    assert (row["root"], row["b_pick"], row["executed_pick"]) == (6, 4, 6)
+    assert "| AgentRx root among B's flagged steps | 1 |" in out
+    assert "| B's pick (earliest flagged) is the root | 0 |" in out
+    assert "| largest executed delta is the root | 1 |" in out
