@@ -1,0 +1,155 @@
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from agent_autopsy import backends
+from agent_autopsy.backends import AnthropicBackend, GeminiBackend, OllamaBackend, post_json
+from agent_autopsy.config import ModelConfig
+from agent_autopsy.llm import ContextTooLong, QuotaExhausted
+
+
+class Server:
+    """Local HTTP server that answers each POST with the next scripted (status, body)."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.bodies = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers["content-length"])
+                outer.bodies.append(json.loads(self.rfile.read(n)))
+                status, body = outer.replies.pop(0)
+                self.send_response(status)
+                self.end_headers()
+                self.wfile.write(json.dumps(body).encode())
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_port}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+
+
+@pytest.fixture
+def server():
+    made = []
+
+    def make(replies):
+        s = Server(replies)
+        made.append(s)
+        return s
+
+    yield make
+    for s in made:
+        s.close()
+
+
+def test_retries_429_and_5xx_with_backoff(server):
+    s = server([(429, {}), (503, {}), (200, {"ok": 1})])
+    slept = []
+    assert post_json(s.url, {"a": 1}, {}, max_retries=3, sleep=slept.append) == {"ok": 1}
+    assert slept == [2, 4]
+    assert s.bodies == [{"a": 1}] * 3
+
+
+def test_gives_up_after_max_retries(server):
+    s = server([(500, {})] * 3)
+    with pytest.raises(RuntimeError, match="HTTP 500"):
+        post_json(s.url, {}, {}, max_retries=2, sleep=lambda _: None)
+
+
+def test_client_error_is_not_retried(server):
+    s = server([(400, {"error": "bad"})])
+    with pytest.raises(RuntimeError, match="HTTP 400"):
+        post_json(s.url, {}, {}, sleep=lambda _: None)
+
+
+def test_daily_quota_429_is_not_retried(server):
+    s = server([(429, {"error": {"details": "GenerateRequestsPerDayPerProjectPerModel"}})])
+    with pytest.raises(QuotaExhausted):
+        post_json(s.url, {}, {}, sleep=lambda _: None)
+
+
+MSGS = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hello"}]
+
+
+def test_gemini_request_and_usage(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    seen = {}
+
+    def fake_post(url, body, headers, *a, **kw):
+        seen.update(url=url, body=body, headers=headers)
+        return {
+            "candidates": [
+                {"content": {"parts": [{"text": "think", "thought": True}, {"text": "answer"}]}}
+            ],
+            "usageMetadata": {
+                "promptTokenCount": 10,
+                "candidatesTokenCount": 3,
+                "thoughtsTokenCount": 7,
+            },
+        }
+
+    monkeypatch.setattr(backends, "post_json", fake_post)
+    c = GeminiBackend("gemini-x", ModelConfig(free=True, thinking_budget=100)).complete(MSGS, 50)
+    assert (c.text, c.input_tokens, c.output_tokens) == ("answer", 10, 10)
+    assert seen["url"].endswith("/models/gemini-x:generateContent")
+    assert seen["headers"] == {"x-goog-api-key": "k"}
+    assert seen["body"]["systemInstruction"] == {"parts": [{"text": "sys"}]}
+    assert seen["body"]["contents"] == [{"role": "user", "parts": [{"text": "hello"}]}]
+    assert seen["body"]["generationConfig"] == {
+        "maxOutputTokens": 150,
+        "thinkingConfig": {"thinkingBudget": 100},
+    }
+
+
+def test_missing_key_is_a_clear_error(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
+        GeminiBackend("g", ModelConfig(free=True))
+
+
+def test_anthropic_request_and_usage(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    seen = {}
+
+    def fake_post(url, body, headers, *a, **kw):
+        seen.update(body=body, headers=headers)
+        return {
+            "content": [{"type": "text", "text": "hi"}],
+            "usage": {"input_tokens": 4, "output_tokens": 1},
+        }
+
+    monkeypatch.setattr(backends, "post_json", fake_post)
+    c = AnthropicBackend("claude-x", ModelConfig(price_in=1, price_out=1)).complete(MSGS, 64)
+    assert (c.text, c.input_tokens, c.output_tokens) == ("hi", 4, 1)
+    assert seen["body"] == {
+        "model": "claude-x",
+        "max_tokens": 64,
+        "system": "sys",
+        "messages": [{"role": "user", "content": "hello"}],
+    }
+    assert seen["headers"]["x-api-key"] == "k"
+
+
+def test_ollama_against_local_server(server, monkeypatch):
+    s = server([(200, {"message": {"content": "ok"}, "prompt_eval_count": 9, "eval_count": 2})])
+    monkeypatch.setenv("OLLAMA_HOST", s.url)
+    c = OllamaBackend("m:1b", ModelConfig(free=True, num_ctx=4096, think=False)).complete(MSGS, 8)
+    assert (c.text, c.input_tokens, c.output_tokens) == ("ok", 9, 2)
+    assert s.bodies[0]["options"] == {"num_ctx": 4096, "num_predict": 8}
+    assert s.bodies[0]["think"] is False and s.bodies[0]["stream"] is False
+
+
+def test_ollama_refuses_prompt_longer_than_context(monkeypatch):
+    b = OllamaBackend("m", ModelConfig(free=True, num_ctx=100))
+    with pytest.raises(ContextTooLong):
+        b.complete([{"role": "user", "content": "x" * 300}], max_tokens=10)

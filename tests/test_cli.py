@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from agent_autopsy.cli import main
 
 FIX = Path(__file__).parent / "fixtures"
@@ -34,7 +36,7 @@ def test_eval_writes_predictions_and_metrics(tmp_path, capsys):
     assert "agentrx-magentic" in capsys.readouterr().out
 
 
-def test_eval_llm_method_with_fake_backend_logs_cost(tmp_path):
+def run_fake(tmp_path, *extra):
     main(
         [
             "--data-dir",
@@ -48,7 +50,37 @@ def test_eval_llm_method_with_fake_backend_logs_cost(tmp_path):
             "fake",
             "--out",
             str(tmp_path),
+            *extra,
         ]
     )
-    ledger = tmp_path / "whowhen-ag-binary_search" / "ledger.jsonl"
-    assert len(ledger.read_text().splitlines()) == 3  # 8 steps -> 3 halvings
+    return [json.loads(x) for x in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+
+
+def test_eval_llm_method_with_fake_backend_logs_calls(tmp_path):
+    rows = run_fake(tmp_path)
+    assert len(rows) == 3  # 8 steps -> 3 halvings
+    assert {r["tag"] for r in rows} == {"whowhen-ag-binary_search-fake/3"}
+    metrics = json.loads((tmp_path / "whowhen-ag-binary_search-fake" / "metrics.json").read_text())
+    assert metrics["llm_calls"] == 3 and metrics["n_errors"] == 0
+
+
+def test_rerun_resumes_from_cache(tmp_path):
+    run_fake(tmp_path)
+    rows = run_fake(tmp_path)
+    assert [r["cached"] for r in rows] == [False] * 3 + [True] * 3
+
+
+def test_no_ground_truth_gets_its_own_run(tmp_path):
+    run_fake(tmp_path, "--no-ground-truth")
+    assert (tmp_path / "whowhen-ag-binary_search-fake-nogt" / "metrics.json").exists()
+
+
+def test_quota_stop_exits_2_and_keeps_partial(tmp_path):
+    cfg = tmp_path / "models.toml"
+    cfg.write_text("[budget]\ncap_usd = 1.0\n[models.fake]\nfree = true\nrpd = 1\n")
+    with pytest.raises(SystemExit) as e:
+        run_fake(tmp_path, "--config", str(cfg))
+    assert e.value.code == 2
+    run = tmp_path / "whowhen-ag-binary_search-fake"
+    assert (run / "predictions.partial.jsonl").exists()
+    assert not (run / "metrics.json").exists()

@@ -1,0 +1,21 @@
+# Per-model settings. Every paid model needs price_in and price_out (USD per 1M tokens);
+# calls are refused once cumulative paid spend in runs/ledger.jsonl would pass the cap.
+
+[budget]
+cap_usd = 50.0
+
+# Local models (free). Server started with OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0.
+[models."ollama:qwen3.5:9b"]
+free = true
+num_ctx = 32768
+think = false
+
+[models."ollama:qwen3.5:4b"]
+free = true
+num_ctx = 32768
+think = false
+
+[models."ollama:qwen3:8b"]
+free = true
+num_ctx = 16384
+think = false

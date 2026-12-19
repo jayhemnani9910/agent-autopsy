@@ -47,6 +47,24 @@ def attribution_metrics(traces: Sequence[Trace], preds: Sequence[Prediction]) ->
     return out
 
 
+def upstream_substring_metrics(traces: Sequence[Trace], preds: Sequence[Prediction]) -> dict:
+    """Who&When's own scoring (evaluate.py), only for comparing with the paper.
+
+    A hit is `gold in predicted` as raw strings, so gold step "1" matches a predicted "12".
+    """
+    agent_hits, step_hits = [], []
+    for t, p in zip(traces, preds, strict=True):
+        gold = t.primary
+        if gold is None or gold.agent is None or gold.step is None:
+            continue
+        agent_hits.append(p.agent is not None and gold.agent in p.agent)
+        step_hits.append(p.step is not None and str(gold.step) in str(p.step))
+    return {
+        "upstream_substring_agent_acc": _mean(agent_hits),
+        "upstream_substring_step_acc": _mean(step_hits),
+    }
+
+
 def category_f1(
     gold: Sequence[set[str]],
     pred: Sequence[set[str]],
@@ -106,7 +124,11 @@ def category_metrics(traces: Sequence[Trace], preds: Sequence[Prediction]) -> di
 
 
 def evaluate(traces: Sequence[Trace], preds: Sequence[Prediction]) -> dict:
-    out = {"n_traces": len(traces), **attribution_metrics(traces, preds)}
+    out = {
+        "n_traces": len(traces),
+        **attribution_metrics(traces, preds),
+        **upstream_substring_metrics(traces, preds),
+    }
     cats = category_metrics(traces, preds)
     if cats is not None:
         out["category_micro_f1"] = cats["micro_f1"]

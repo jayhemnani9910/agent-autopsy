@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import time
 from dataclasses import asdict
 from pathlib import Path
 
 from agent_autopsy import eval as metrics
-from agent_autopsy.llm import LLM, get_backend, summarize_ledger
+from agent_autopsy.backends import get_backend
+from agent_autopsy.config import load_config, load_dotenv
+from agent_autopsy.llm import LLM, BudgetExceeded, ContextTooLong, QuotaExhausted, summarize_ledger
 from agent_autopsy.loaders import DATASETS, load
 from agent_autopsy.methods import LLM_METHODS, METHODS, Prediction, baselines, whowhen
 from agent_autopsy.schema import Trace
@@ -36,7 +40,6 @@ def _predict(method: str, trace: Trace, llm: LLM | None, vocab: list[str], args)
     if method == "last_agent":
         return baselines.last_agent(trace)
     assert llm is not None
-    llm.tag = f"{trace.source}/{trace.id}"
     gt = not args.no_ground_truth
     if method == "all_at_once":
         return whowhen.all_at_once(trace, llm, with_ground_truth=gt)
@@ -51,29 +54,66 @@ def cmd_stats(args) -> None:
     print(_table(rows))
 
 
+def _run_id(name: str, args) -> str:
+    run_id = f"{name}-{args.method}"
+    if args.method in LLM_METHODS:
+        run_id += "-" + re.sub(r"[^A-Za-z0-9.]+", "_", args.model)
+        if args.no_ground_truth:
+            run_id += "-nogt"
+    return run_id
+
+
+def _write_predictions(path: Path, traces: list[Trace], preds: list[Prediction]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as f:
+        for t, p in zip(traces, preds, strict=False):
+            f.write(json.dumps({"trace_id": t.id, **asdict(p)}) + "\n")
+
+
 def cmd_eval(args) -> None:
+    config = load_config(args.config)
+    load_dotenv()
     names = args.dataset or list(DATASETS)
+    ledger = args.out / "ledger.jsonl"
     rows = []
     for name in names:
         traces = load(name, args.data_dir)[: args.limit]
         vocab = metrics.category_vocab(traces)
-        run_dir = args.out / f"{name}-{args.method}"
+        run_id = _run_id(name, args)
+        run_dir = args.out / run_id
         llm = None
         if args.method in LLM_METHODS:
+            cfg = config.model(args.model)
             llm = LLM(
-                get_backend(args.model),
-                ledger=run_dir / "ledger.jsonl",
+                get_backend(args.model, cfg),
+                ledger=ledger,
                 cache_dir=args.out / "cache",
+                cfg=cfg,
+                budget_cap_usd=config.budget_cap_usd,
             )
-        preds = [_predict(args.method, t, llm, vocab, args) for t in traces]
-        run_dir.mkdir(parents=True, exist_ok=True)
-        with (run_dir / "predictions.jsonl").open("w") as f:
-            for t, p in zip(traces, preds, strict=True):
-                f.write(json.dumps({"trace_id": t.id, **asdict(p)}) + "\n")
-        result = metrics.evaluate(traces, preds)
-        (run_dir / "metrics.json").write_text(json.dumps(result, indent=2))
+        started = time.time()
+        preds: list[Prediction] = []
+        errors = 0
+        for t in traces:
+            if llm is not None:
+                llm.tag = f"{run_id}/{t.id}"
+            try:
+                preds.append(_predict(args.method, t, llm, vocab, args))
+            except ContextTooLong as e:
+                preds.append(Prediction(agent=None, step=None, raw=f"error: {e}"))
+                errors += 1
+            except (QuotaExhausted, BudgetExceeded) as e:
+                _write_predictions(run_dir / "predictions.partial.jsonl", traces, preds)
+                print(f"stopped {run_id} after {len(preds)}/{len(traces)} traces: {e}")
+                print("re-run the same command to resume; finished calls come from the cache")
+                raise SystemExit(2) from e
+        _write_predictions(run_dir / "predictions.jsonl", traces, preds)
+        (run_dir / "predictions.partial.jsonl").unlink(missing_ok=True)
+        result = {**metrics.evaluate(traces, preds), "n_errors": errors}
         if llm is not None:
-            print(name, summarize_ledger(run_dir / "ledger.jsonl"))
+            usage = summarize_ledger(ledger, tag_prefix=f"{run_id}/", since=started)
+            result.update({f"llm_{k}": v for k, v in usage.items()})
+        (run_dir / "metrics.json").write_text(json.dumps(result, indent=2))
         rows.append({"dataset": name, "method": args.method, **result})
     print(_table(rows))
 
@@ -99,6 +139,7 @@ def main(argv: list[str] | None = None) -> None:
         "--no-ground-truth", action="store_true", help="hide the task's correct answer from the LLM"
     )
     p.add_argument("--out", type=Path, default=Path("runs"))
+    p.add_argument("--config", type=Path, default=Path("models.toml"))
     p.set_defaults(func=cmd_eval)
 
     args = parser.parse_args(argv)

@@ -4,7 +4,7 @@ Failure attribution for LLM multi-agent systems. Given the trace of a failed run
 names the agent and the step that caused the failure, explains the root cause, and suggests a
 repair.
 
-> Status: early. Loaders, metrics and the Who&When baselines are in place; LLM backends are next.
+> Status: early. Loaders, metrics, the Who&When baselines and LLM backends are in place.
 
 ## Install
 
@@ -38,6 +38,18 @@ uv run autopsy eval --dataset agentrx-magentic --method last_agent
 ```
 
 Methods: `random`, `last_agent`, `all_at_once`, `step_by_step`, `binary_search`.
+
+LLM methods take `--model provider:model` with provider `gemini`, `anthropic` or `ollama`,
+and `--no-ground-truth` to hide the task's answer from the model:
+
+```bash
+uv run autopsy eval --dataset whowhen-hc --method all_at_once --model ollama:qwen3.5:9b
+```
+
+API keys (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`) are read from the environment or a `.env`
+file. `models.toml` holds each model's price or free-tier limits and a hard spend cap across
+all paid calls. Every call is logged to `runs/ledger.jsonl` and cached under `runs/cache/`,
+so an interrupted run resumes where it stopped.
 
 ## Metrics
 

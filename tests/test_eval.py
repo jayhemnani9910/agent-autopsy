@@ -1,6 +1,12 @@
 import pytest
 
-from agent_autopsy.eval import attribution_metrics, category_f1, category_metrics, evaluate
+from agent_autopsy.eval import (
+    attribution_metrics,
+    category_f1,
+    category_metrics,
+    evaluate,
+    upstream_substring_metrics,
+)
 from agent_autopsy.methods import Prediction
 from agent_autopsy.schema import Label, Step, Trace
 
@@ -82,3 +88,13 @@ def test_evaluate_reports_categories_only_when_present():
     assert "category_micro_f1" not in plain and plain["step_acc"] == 1.0
     cat = evaluate([trace([Label("A0", 0, category="x")])], [Prediction("A0", 0, categories=["x"])])
     assert cat["category_micro_f1"] == 1.0
+
+
+def test_upstream_substring_matches_like_the_paper():
+    traces = [trace([Label("WebSurfer", 1)]), trace([Label("Orchestrator", 3)])]
+    preds = [Prediction("WebSurfer", 12), Prediction("orchestrator", 3)]
+    m = upstream_substring_metrics(traces, preds)
+    assert m["upstream_substring_step_acc"] == 2 / 2  # "1" in "12" counts upstream
+    assert m["upstream_substring_agent_acc"] == 1 / 2  # case-sensitive upstream
+    exact = attribution_metrics(traces, preds)
+    assert exact["step_acc"] == 1 / 2 and exact["agent_acc"] == 2 / 2

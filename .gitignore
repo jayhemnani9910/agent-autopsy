@@ -2,6 +2,7 @@
 /data/
 /runs/
 .notes/
+.env
 
 # python
 __pycache__/
