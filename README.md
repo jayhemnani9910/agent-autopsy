@@ -4,7 +4,7 @@ Failure attribution for LLM multi-agent systems. Given the trace of a failed run
 names the agent and the step that caused the failure, explains the root cause, and suggests a
 repair.
 
-> Status: early. Loaders, metrics, the Who&When baselines and LLM backends are in place.
+> Status: research code. The results below are on a local 9B model (qwen3.5:9b).
 
 ## Install
 
@@ -41,7 +41,10 @@ uv run autopsy eval --dataset whowhen-hc --method random
 uv run autopsy eval --dataset agentrx-magentic --method last_agent
 ```
 
-Methods: `random`, `last_agent`, `all_at_once`, `step_by_step`, `binary_search`.
+Methods: `random`, `last_agent`, `all_at_once`, `step_by_step`, `binary_search`, and the
+autopsy pipeline. `autopsy_b` asks once for the steps where something goes wrong, blames the
+earliest, then explains it and suggests a repair. `autopsy` adds a fact-provenance trace back
+and an LLM counterfactual; `autopsy_c` and `autopsy_d` drop one of those each.
 
 LLM methods take `--model provider:model` with provider `gemini`, `anthropic` or `ollama`,
 and `--no-ground-truth` to hide the task's answer from the model:
@@ -55,11 +58,53 @@ file. `models.toml` holds each model's price or free-tier limits and a hard spen
 all paid calls. Every call is logged to `runs/ledger.jsonl` and cached under `runs/cache/`,
 so an interrupted run resumes where it stopped.
 
+Rebuild the result tables from finished runs:
+
+```bash
+uv run autopsy report --split test --model ollama:qwen3.5:9b --no-ground-truth
+```
+
+## Results
+
+Dev (257 traces: Who&When minus the runs AgentRx relabels, and TRAIL-GAIA) was used to pick
+the method; test (73 AgentRx traces: 44 Magentic, 29 tau-bench retail) was run once. qwen3.5:9b;
+dev runs see the task's answer, test traces have none. Brackets are 95% bootstrap CIs.
+
+| | dev root | dev any-failure | test root | test any-failure |
+|---|---|---|---|---|
+| random | .110 [.071, .152] | .146 | .068 [.014, .123] | .082 |
+| last agent | .008 [.000, .020] | .035 | .137 [.068, .219] | .356 |
+| all at once | .071 [.040, .106] | .071 | .027 [.000, .068] | .068 |
+| autopsy_b | .201 [.152, .252] | .256 | .055 [.014, .110] | .164 |
+
+Same 44 Magentic runs, same predictions, scored against each benchmark's label:
+
+| | AgentRx root | AgentRx any-failure | Who&When step |
+|---|---|---|---|
+| random | .045 | .068 | .000 |
+| last agent | .205 | .545 | .159 |
+| all at once | .045 | .114 | .023 |
+| autopsy_b | .068 | .250 | .114 |
+
+- Methods often name a symptom, not the cause. Blaming the last agent finds a labelled
+  failure in 55% of Magentic runs but the root cause in only 20%.
+- The benchmarks disagree. On the 44 runs both label, Who&When and AgentRx name the same step
+  in 16 and the same agent in 27; MP-Bench's annotators include neither step in 20 of 43.
+  Which label set is used changes how methods rank.
+- `autopsy_b` beats every baseline on dev (paired difference vs random +.091 [+.028, +.153])
+  but not on test. Tuned on Who&When-style labels, it does not carry over to AgentRx's root
+  causes.
+- All at once is also limited by context: 27 dev and 13 test traces do not fit 32k tokens.
+  Leaving those out does not change the ranking.
+
 ## Replay
 
 `uv sync --extra replay` installs [tau-bench](https://github.com/sierra-research/tau-bench).
 `agent_autopsy.tau_replay` re-executes a logged tau-bench retail run on a fresh database and
 scores it; with no changes it reproduces the logged reward on all 129 AgentRx runs.
+`tau_replay.resume` replays a run up to a step, then lets a model continue as both the agent
+and the simulated user (with tau-bench's own prompts), so a step's effect on success can be
+measured by running it, not by asking a model to imagine it.
 
 ## Metrics
 
