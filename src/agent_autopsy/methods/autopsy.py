@@ -8,7 +8,7 @@ Stages, each one or more LLM calls (cached by prompt, so variants that share a s
               call picks the origin (one hop; a second hop hurt on dev)
   3. check    counterfactual judge on the top 2 origins plus the earliest symptom: had
               step k been right, would the run have succeeded?
-  4-5. explain category and repair for the chosen step (variant A only)
+  4-5. explain category and repair for the chosen step (variants A and B)
 
 Variants for ablation: A full; B blames the earliest symptom (no stage 2-3); C takes the
 top origin (no stage 3); D lets the LLM pick origins from all earlier steps (no provenance).
@@ -283,7 +283,7 @@ def autopsy(
             stages["counterfactual"] = scores
             k = max(scores, key=lambda j: (scores[j], -cands.index(j)))
     reason, cats = "", []
-    if variant == "A":
+    if variant in ("A", "B"):  # explaining never changes the chosen step
         reason, cats = explain(trace, llm, k, with_ground_truth, categories)
     return Prediction(
         agent=trace.steps[k].agent, step=k, reason=reason, categories=cats, raw=json.dumps(stages)

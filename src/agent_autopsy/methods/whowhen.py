@@ -31,7 +31,9 @@ def _answer_line(trace: Trace, with_ground_truth: bool) -> str:
 # --- All-at-Once ---
 
 
-def all_at_once(trace: Trace, llm: LLM, with_ground_truth: bool = True) -> Prediction:
+def all_at_once(
+    trace: Trace, llm: LLM, with_ground_truth: bool = True, strict: bool = False
+) -> Prediction:
     chat_content = "\n".join(f"{_speaker(s)}: {s.content}" for s in trace.steps)
     prompt = (
         "You are an AI assistant tasked with analyzing a multi-agent conversation history when solving a real world problem. "
@@ -62,11 +64,14 @@ def all_at_once(trace: Trace, llm: LLM, with_ground_truth: bool = True) -> Predi
         },
         {"role": "user", "content": prompt},
     ]
-    return parse_all_at_once(llm(messages, MAX_TOKENS), agents=trace.agents)
+    agents = [] if strict else trace.agents
+    return parse_all_at_once(llm(messages, MAX_TOKENS), agents=agents, strict=strict)
 
 
-def parse_all_at_once(text: str, agents: list[str] = ()) -> Prediction:
+def parse_all_at_once(text: str, agents: list[str] = (), strict: bool = False) -> Prediction:
     """Same regexes as upstream evaluate.py; if one misses, a lenient fallback.
+
+    `strict` keeps upstream's regexes only, for rows set beside the paper's numbers.
 
     Small models often drop the exact labels ("Agent X / Step 1", bare names, markdown). The
     fallback strips markdown, takes the first mention of a known agent, and the first number
@@ -79,14 +84,14 @@ def parse_all_at_once(text: str, agents: list[str] = ()) -> Prediction:
     agent_name = agent.group(1) if agent else None
     step_no = int(step.group(1)) if step else None
     head = re.sub(r"[*`#]", "", text)[:600]
-    if agent_name is None and agents:
+    if agent_name is None and agents and not strict:
         hits = [
             (m.start(), a)
             for a in agents
             if (m := re.search(rf"(?<!\w){re.escape(a)}(?!\w)", head))
         ]
         agent_name = min(hits)[1] if hits else None
-    if step_no is None:
+    if step_no is None and not strict:
         m = re.search(r"\bstep(?: number)?\s*[:#]?\s*(\d+)", head, re.IGNORECASE) or re.search(
             r"^\W*[\w ]*?:?\s*(\d+)\s*$", "\n".join(head.splitlines()[:3]), re.MULTILINE
         )

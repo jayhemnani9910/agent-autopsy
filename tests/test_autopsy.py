@@ -124,9 +124,19 @@ def test_variant_a_traces_back_and_checks_counterfactuals():
     assert "[1] WebSurfer (first introduced: https://towers.example/blue" in prompt4
 
 
-def test_variant_b_blames_the_earliest_symptom():
-    p, fake = run("B")
-    assert p.step == 3 and len(fake.calls) == 1
+def test_variant_b_blames_the_earliest_symptom_and_explains_it():
+    p, fake = run("B", categories=["Misread source", "Other"])
+    assert p.step == 3 and len(fake.calls) == 2
+    assert "The root cause is step 3" in fake.calls[1][-1]["content"]
+    assert p.categories == ["Misread source"] and "REPAIR" in p.reason
+
+
+def test_explanation_never_changes_the_step_b_picks():
+    # same symptoms, explanations that name other steps or fail to parse
+    for reply in ["CATEGORY: Other\nCAUSE: step 1 did it\nREPAIR: fix step 1", "", "STEP 0"]:
+        script = [("The root cause is step", reply), *SCRIPT]
+        p, _ = run("B", script)
+        assert (p.step, p.agent) == (3, "Coder")
 
 
 def test_variant_c_takes_the_top_origin_without_counterfactuals():
@@ -148,9 +158,10 @@ def test_ablations_reuse_variant_a_prompts_from_the_cache(tmp_path):
     llm = LLM(fake, cache_dir=tmp_path)
     autopsy(make_trace(), llm, "A")
     n = len(fake.calls)
-    autopsy(make_trace(), llm, "B")
     autopsy(make_trace(), llm, "C")
-    assert len(fake.calls) == n  # B and C are subsets of A's calls
+    assert len(fake.calls) == n  # C is a subset of A's calls
+    autopsy(make_trace(), llm, "B")
+    assert len(fake.calls) == n + 1  # only B's own explanation is new
 
 
 def test_origin_outside_the_candidates_is_ignored():

@@ -61,6 +61,15 @@ def test_parse_all_at_once_fallback_for_loose_formats():
     assert parse_all_at_once("Verifier did it").agent is None
 
 
+def test_parse_all_at_once_strict_keeps_upstream_regexes_only():
+    loose = "Agent Verifier:\nStep 4:\nReason"
+    assert parse_all_at_once(loose, ["Verifier"]).step == 4
+    p = parse_all_at_once(loose, ["Verifier"], strict=True)
+    assert (p.agent, p.step) == (None, None)
+    p = parse_all_at_once("Agent Name: Verifier\nStep Number: 2", strict=True)
+    assert (p.agent, p.step) == ("Verifier", 2)
+
+
 def test_all_at_once_prompt_and_ground_truth_toggle():
     fake = FakeLLM(["Agent Name: Coder\nStep Number: 5\nReason for Mistake: wrong sum"])
     p = all_at_once(make_trace(), LLM(fake))

@@ -53,7 +53,7 @@ def _predict(method: str, trace: Trace, llm: LLM | None, vocab: list[str], args)
     if method in AUTOPSY_METHODS:
         return autopsy(trace, llm, AUTOPSY_METHODS[method], with_ground_truth=gt, categories=vocab)
     if method == "all_at_once":
-        return whowhen.all_at_once(trace, llm, with_ground_truth=gt)
+        return whowhen.all_at_once(trace, llm, with_ground_truth=gt, strict=args.strict_parse)
     if method == "step_by_step":
         return whowhen.step_by_step(trace, llm, with_ground_truth=gt)
     return whowhen.binary_search(trace, llm, with_ground_truth=gt, seed=args.seed)
@@ -71,6 +71,8 @@ def _run_id(name: str, args) -> str:
         run_id += "-" + re.sub(r"[^A-Za-z0-9.]+", "_", args.model)
         if args.no_ground_truth:
             run_id += "-nogt"
+    if args.strict_parse:
+        run_id += "-strict"
     if args.ids:
         run_id += "-ids" + hashlib.sha256(args.ids.encode()).hexdigest()[:8]
     if args.limit is not None:
@@ -157,6 +159,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--ids", help="comma-separated trace ids to run, default: all")
     p.add_argument(
         "--no-ground-truth", action="store_true", help="hide the task's correct answer from the LLM"
+    )
+    p.add_argument(
+        "--strict-parse",
+        action="store_true",
+        help="all_at_once: upstream regexes only, for comparison with published numbers",
     )
     p.add_argument("--out", type=Path, default=Path("runs"))
     p.add_argument("--config", type=Path, default=Path("models.toml"))
