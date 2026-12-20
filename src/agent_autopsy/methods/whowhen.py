@@ -15,7 +15,7 @@ import re
 
 from agent_autopsy.llm import LLM
 from agent_autopsy.methods import Prediction
-from agent_autopsy.schema import Step, Trace
+from agent_autopsy.schema import Step, Trace, norm_agent
 
 MAX_TOKENS = 1024
 
@@ -84,6 +84,11 @@ def parse_all_at_once(text: str, agents: list[str] = (), strict: bool = False) -
     step = re.search(r"Step Number:\s*(\d+)", text, re.IGNORECASE)
     reason = re.search(r"Reason for Mistake:\s*(.*)", text, re.IGNORECASE | re.DOTALL)
     agent_name = agent.group(1) if agent else None
+    if agent and agents and not strict:
+        # The whole labelled name, if it is a known agent: "Web Surfer" is WebSurfer, not Web.
+        line = re.search(r"Agent Name:\s*(.*)", text, re.IGNORECASE).group(1)
+        whole = [a for a in agents if norm_agent(a) == norm_agent(re.sub(r"[*`]", "", line))]
+        agent_name = whole[0] if whole else agent_name
     step_no = int(step.group(1)) if step else None
     head = re.sub(r"[*`#]", "", text)[:600]
     if agent_name is None and agents and not strict:

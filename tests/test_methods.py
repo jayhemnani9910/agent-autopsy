@@ -61,6 +61,15 @@ def test_parse_all_at_once_fallback_for_loose_formats():
     assert parse_all_at_once("Verifier did it").agent is None
 
 
+def test_parse_all_at_once_takes_the_whole_agent_name_when_it_is_known():
+    agents = ["Web", "WebSurfer", "Orchestrator"]
+    assert parse_all_at_once("Agent Name: Web Surfer\nStep Number: 3", agents).agent == "WebSurfer"
+    assert parse_all_at_once("Agent Name: Web\nStep Number: 3", agents).agent == "Web"
+    assert parse_all_at_once("Agent Name: **WebSurfer**", agents).agent == "WebSurfer"
+    strict = parse_all_at_once("Agent Name: Web Surfer", agents, strict=True)
+    assert strict.agent == "Web"  # upstream regex, unchanged
+
+
 def test_parse_all_at_once_strict_keeps_upstream_regexes_only():
     loose = "Agent Verifier:\nStep 4:\nReason"
     assert parse_all_at_once(loose, ["Verifier"]).step == 4
