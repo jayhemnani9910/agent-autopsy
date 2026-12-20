@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from pathlib import Path
 
 from agent_autopsy.config import ModelConfig
 from agent_autopsy.llm import Backend, Completion, ContextTooLong, FakeLLM, QuotaExhausted
@@ -114,7 +117,31 @@ class AnthropicBackend:
     def __init__(self, model: str, cfg: ModelConfig, sleep: Sleep = time.sleep):
         self.model = f"anthropic:{model}"
         self._name, self._cfg, self._sleep = model, cfg, sleep
-        self._api_key = _key("ANTHROPIC_API_KEY")
+        self._api_key = os.environ.get("ANTHROPIC_API_KEY")
+        self._ant = None
+        if not self._api_key:
+            self._ant = shutil.which("ant") or str(Path.home() / ".local" / "bin" / "ant")
+            if not Path(self._ant).exists():
+                raise RuntimeError(
+                    "set ANTHROPIC_API_KEY, or install the ant CLI and run `ant auth login`"
+                )
+
+    def _auth(self) -> dict[str, str]:
+        """An API key if set, else a fresh short-lived token from the ant CLI sign-in. The token
+        is used for this one call only: never stored, logged or put in an error message."""
+        if self._api_key:
+            return {"x-api-key": self._api_key}
+        r = subprocess.run(
+            [self._ant, "auth", "print-credentials", "--access-token"],
+            capture_output=True,
+            text=True,
+        )
+        token = r.stdout.strip()
+        if r.returncode != 0 or not token:
+            raise RuntimeError(
+                f"ant auth print-credentials failed (exit {r.returncode}); run `ant auth login`"
+            )
+        return {"authorization": f"Bearer {token}"}
 
     def complete(self, messages: list[dict], max_tokens: int) -> Completion:
         system, rest = _split_system(messages)
@@ -123,7 +150,7 @@ class AnthropicBackend:
             body["system"] = system
         if self._cfg.think is False:
             body["thinking"] = {"type": "disabled"}
-        headers = {"x-api-key": self._api_key, "anthropic-version": "2023-06-01"}
+        headers = {**self._auth(), "anthropic-version": "2023-06-01"}
         r = post_json(self.URL, body, headers, self._cfg.max_retries, sleep=self._sleep)
         text = "".join(b.get("text", "") for b in r.get("content", []) if b["type"] == "text")
         usage = r.get("usage", {})

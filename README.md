@@ -12,6 +12,8 @@ repair.
 uv sync
 ```
 
+For Claude models: `ant auth login`, or set `ANTHROPIC_API_KEY`.
+
 ## Data
 
 Datasets are downloaded, never committed:

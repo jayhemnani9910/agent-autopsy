@@ -1,4 +1,5 @@
 import json
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -185,3 +186,52 @@ def test_anthropic_think_false_disables_thinking(monkeypatch):
     cfg = ModelConfig(price_in=1, price_out=1, think=False)
     AnthropicBackend("claude-x", cfg).complete(MSGS, 8)
     assert seen["body"]["thinking"] == {"type": "disabled"}
+
+
+def test_anthropic_uses_ant_cli_token_when_no_key(monkeypatch, tmp_path):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    ant = tmp_path / "ant"
+    ant.touch()
+    monkeypatch.setattr(backends.shutil, "which", lambda _: str(ant))
+    calls, seen = [], []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=f"tok{len(calls)}\n", stderr="")
+
+    def fake_post(url, body, headers, *a, **kw):
+        seen.append(headers)
+        return {"content": [{"type": "text", "text": "x"}], "usage": {}}
+
+    monkeypatch.setattr(backends.subprocess, "run", fake_run)
+    monkeypatch.setattr(backends, "post_json", fake_post)
+    b = AnthropicBackend("claude-x", ModelConfig(price_in=1, price_out=1))
+    b.complete(MSGS, 8)
+    b.complete(MSGS, 8)
+    assert calls == [[str(ant), "auth", "print-credentials", "--access-token"]] * 2
+    assert [h["authorization"] for h in seen] == ["Bearer tok1", "Bearer tok2"]  # fresh per call
+    assert all("x-api-key" not in h for h in seen)
+
+
+def test_anthropic_ant_failure_does_not_leak_output(monkeypatch, tmp_path):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    ant = tmp_path / "ant"
+    ant.touch()
+    monkeypatch.setattr(backends.shutil, "which", lambda _: str(ant))
+    monkeypatch.setattr(
+        backends.subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout="secret", stderr="secret"),
+    )
+    b = AnthropicBackend("claude-x", ModelConfig(price_in=1, price_out=1))
+    with pytest.raises(RuntimeError, match="ant auth login") as e:
+        b.complete(MSGS, 8)
+    assert "secret" not in str(e.value)
+
+
+def test_anthropic_without_key_or_ant_is_a_clear_error(monkeypatch, tmp_path):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(backends.shutil, "which", lambda _: None)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
+        AnthropicBackend("claude-x", ModelConfig(price_in=1, price_out=1))
