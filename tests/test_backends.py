@@ -171,3 +171,17 @@ def test_gemini_thinking_level(monkeypatch):
         "maxOutputTokens": 100,
         "thinkingConfig": {"thinkingLevel": "minimal"},
     }
+
+
+def test_anthropic_think_false_disables_thinking(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    seen = {}
+
+    def fake_post(url, body, headers, *a, **kw):
+        seen.update(body=body)
+        return {"content": [{"type": "text", "text": "x"}], "usage": {}}
+
+    monkeypatch.setattr(backends, "post_json", fake_post)
+    cfg = ModelConfig(price_in=1, price_out=1, think=False)
+    AnthropicBackend("claude-x", cfg).complete(MSGS, 8)
+    assert seen["body"]["thinking"] == {"type": "disabled"}

@@ -20,6 +20,13 @@ free = true
 num_ctx = 16384
 think = false
 
+# Paid. Prices are for prompts up to 100K tokens (above that: $0.50/$2.50).
+# Thinking is on by default and counts toward max_tokens; off to match the local runs.
+[models."anthropic:claude-haiku-5-5"]
+price_in = 0.10
+price_out = 0.50
+think = false
+
 # Gemini free tier, one key. Limits are per project; RPD resets at midnight Pacific.
 [models."gemini:gemini-3.5-flash-lite"]
 free = true

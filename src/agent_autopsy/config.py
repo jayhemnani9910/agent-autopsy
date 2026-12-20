@@ -18,7 +18,7 @@ class ModelConfig:
     rpd_reset_tz: str | None = None  # day starts at midnight here; unset = rolling 24h
     tpm: int | None = None  # input tokens per minute
     num_ctx: int | None = None  # ollama context window
-    think: bool | None = None  # ollama: let thinking models think
+    think: bool | None = None  # ollama, anthropic: let thinking models think
     thinking_budget: int | None = None  # gemini: thinking tokens, added to the output limit
     thinking_level: str | None = None  # gemini 3: "minimal", "low", "high"
     thinking_headroom: int | None = None  # gemini: extra output tokens for thinking

@@ -121,6 +121,8 @@ class AnthropicBackend:
         body: dict = {"model": self._name, "max_tokens": max_tokens, "messages": rest}
         if system:
             body["system"] = system
+        if self._cfg.think is False:
+            body["thinking"] = {"type": "disabled"}
         headers = {"x-api-key": self._api_key, "anthropic-version": "2023-06-01"}
         r = post_json(self.URL, body, headers, self._cfg.max_retries, sleep=self._sleep)
         text = "".join(b.get("text", "") for b in r.get("content", []) if b["type"] == "text")
