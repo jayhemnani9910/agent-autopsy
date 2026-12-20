@@ -256,6 +256,13 @@ def cmd_tau_cf(args) -> None:
         print(f"| {name} | {count} |")
 
 
+def _positive(text: str) -> int:
+    n = int(text)
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return n
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="autopsy")
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
@@ -290,7 +297,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--split", choices=["dev", "test", "mpbench"], required=True)
     p.add_argument("--model", required=True, help="provider:model the LLM methods ran with")
     p.add_argument("--no-ground-truth", action="store_true")
-    p.add_argument("--n-boot", type=int, default=2000, help="resamples per method CI")
+    p.add_argument("--n-boot", type=_positive, default=2000, help="resamples per method CI")
     p.add_argument("--out", type=Path, default=Path("runs"))
     p.set_defaults(func=cmd_report)
 

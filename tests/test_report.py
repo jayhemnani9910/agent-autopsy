@@ -181,3 +181,6 @@ def test_report_cli_missing_run_is_a_one_line_error(tmp_path, capsys):
     with pytest.raises(SystemExit) as e:
         main([*args, "--out", str(tmp_path)])
     assert str(e.value).startswith("autopsy report: random: no finished run at ")
+    with pytest.raises(SystemExit) as e:
+        main([*args, "--n-boot", "0"])
+    assert e.value.code == 2 and "must be at least 1" in capsys.readouterr().err
