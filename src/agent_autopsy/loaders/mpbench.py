@@ -102,7 +102,7 @@ def _majority_labels(files: list[dict], steps: list[Step]) -> list[Label]:
                 agent=steps[step].agent if step < len(steps) else None,
                 step=step,
                 reason=marks[0].get("fail_reason", ""),
-                category=max(set(cats), key=cats.count) or None,
+                category=max(dict.fromkeys(cats), key=cats.count) or None,  # ties: first listed
                 extra={"votes": len(marks), "categories": cats},
             )
         )

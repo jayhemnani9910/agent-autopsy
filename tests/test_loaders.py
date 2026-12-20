@@ -2,7 +2,9 @@ import json
 from pathlib import Path
 
 from agent_autopsy.loaders import load
+from agent_autopsy.loaders.mpbench import _majority_labels
 from agent_autopsy.loaders.trail import _read_lenient
+from agent_autopsy.schema import Step
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -100,3 +102,13 @@ def test_mpbench_manual_reads_console_logs_and_whowhen_runs():
     hc = by_id["113"]
     assert hc.steps == load("whowhen-hc", FIX)[0].steps
     assert [lb.step for lb in hc.labels] == [12, 20]
+
+
+def test_mpbench_category_tie_goes_to_the_first_annotator():
+    def mark(cat):
+        return {"annotation": [{"step": 0, "fail_annotation": "1", "fail_category": cat}]}
+
+    steps = [Step(0, "a", "x")]
+    for order in (["Zeta", "Alpha", "Mid"], ["Alpha", "Zeta", "Mid"]):
+        (label,) = _majority_labels([mark(c) for c in order], steps)
+        assert label.category == order[0]
