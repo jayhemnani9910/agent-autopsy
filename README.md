@@ -114,8 +114,9 @@ least 2 of its 3 annotators marked as failing (our reading), and any-failure is 
   Leaving those out does not change the ranking.
 - Executed counterfactual (tau-bench failures, qwen redoing each flagged step 3 times): the step
   whose redo helps most is the root cause in 1 of 29 runs, the same as `autopsy_b`. qwen rarely
-  recovers a failed run (15% of redos succeed), so every flagged step scores 0 in 17 runs; a
-  stronger model is needed for this to tell steps apart.
+  recovers a failed run (15% of redos succeed), so every flagged step scores 0 in 17 runs. A
+  Haiku 5.5 pilot on 5 of the failures recovered 3/10 redos against qwen's 2/10 on the same
+  resumes, so a stronger model was not run at scale.
 
 ## Replay
 
