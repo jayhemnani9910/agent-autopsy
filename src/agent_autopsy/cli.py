@@ -119,6 +119,7 @@ def cmd_eval(args) -> None:
                 cache_dir=args.out / "cache",
                 cfg=cfg,
                 budget_cap_usd=config.budget_cap_usd,
+                spend_ledger=config.spend_ledger,
             )
         started = time.time()
         preds: list[Prediction] = []
@@ -191,6 +192,7 @@ def cmd_tau_cf(args) -> None:
         cache_dir=args.out / "cache",
         cfg=cfg,
         budget_cap_usd=config.budget_cap_usd,
+        spend_ledger=config.spend_ledger,
     )
     traces = {t.id: t for t in load("agentrx-tau", args.data_dir)}
     failed = args.data_dir / "agentrx" / "data" / "tau_retail" / "tau_dataset_failed.json"

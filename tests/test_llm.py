@@ -10,6 +10,7 @@ from agent_autopsy.llm import (
     ContextTooLong,
     FakeLLM,
     QuotaExhausted,
+    read_ledger,
     summarize_ledger,
 )
 
@@ -232,3 +233,22 @@ def test_budget_precheck_prices_thinking_tokens():
     LLM(FakeLLM(["a"]), cfg=ModelConfig(price_in=0.0, price_out=1.0), budget_cap_usd=0.5)(
         MSG, max_tokens=1000
     )
+
+
+def test_spend_ledger_carries_the_cap_across_out_dirs(tmp_path):
+    spend = tmp_path / "spend.jsonl"
+    first = LLM(
+        FakeLLM(["a b"]), ledger=tmp_path / "run1" / "l.jsonl", cfg=PAID, spend_ledger=spend
+    )
+    first(MSG)
+    second = LLM(FakeLLM(["x"]), ledger=tmp_path / "run2" / "l.jsonl", cfg=PAID, spend_ledger=spend)
+    assert second.spent == pytest.approx(first.spent) and second.spent > 0
+    free = LLM(FakeLLM(["x"]), cfg=ModelConfig(free=True), spend_ledger=spend)
+    free(MSG)
+    assert len(read_ledger(spend)) == 1  # free calls never count toward the cap
+
+
+def test_spend_ledger_is_only_written_by_paid_calls(tmp_path):
+    spend = tmp_path / "spend.jsonl"
+    LLM(FakeLLM(["x"]), cfg=ModelConfig(free=True), spend_ledger=spend)(MSG)
+    assert not spend.exists()

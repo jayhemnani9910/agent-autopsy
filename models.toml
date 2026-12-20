@@ -3,6 +3,8 @@
 
 [budget]
 cap_usd = 50.0
+# Every paid call from every --out dir, relative to this file, so the cap holds across runs.
+spend_ledger = "runs/spend.jsonl"
 
 # Local models (free). Server started with OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0.
 [models."ollama:qwen3.5:9b"]

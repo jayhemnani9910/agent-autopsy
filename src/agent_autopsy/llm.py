@@ -87,6 +87,7 @@ class LLM:
         cache_dir: Path | None = None,
         cfg: ModelConfig | None = None,
         budget_cap_usd: float | None = None,
+        spend_ledger: Path | None = None,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
     ):
@@ -116,7 +117,9 @@ class LLM:
         }
         self._legacy_ok = self._check_legacy_settings()
         rows = read_ledger(self.ledger)
-        self.spent = sum(r["cost_usd"] or 0.0 for r in rows if not r.get("free"))
+        self.spend_ledger = Path(spend_ledger) if spend_ledger else None
+        paid = read_ledger(self.spend_ledger) if self.spend_ledger else rows
+        self.spent = sum(r["cost_usd"] or 0.0 for r in paid if not r.get("free"))
         now = clock()
         # (timestamp, input tokens) of real calls to this model in the last day
         self._recent = deque(
@@ -233,8 +236,6 @@ class LLM:
         cost = 0.0 if cached else self._cost(c.input_tokens, c.output_tokens)
         if not self.cfg.free:
             self.spent += cost
-        if not self.ledger:
-            return
         row = {
             "ts": self._clock(),
             "model": self.backend.model,
@@ -246,9 +247,12 @@ class LLM:
             "free": self.cfg.free,
             "cached": cached,
         }
-        self.ledger.parent.mkdir(parents=True, exist_ok=True)
-        with self.ledger.open("a") as f:
-            f.write(json.dumps(row) + "\n")
+        paid = not self.cfg.free and not cached
+        for path in (self.ledger, self.spend_ledger if paid else None):
+            if path:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("a") as f:
+                    f.write(json.dumps(row) + "\n")
 
 
 def summarize_ledger(path: Path, tag_prefix: str = "", since: float = 0.0) -> dict:
