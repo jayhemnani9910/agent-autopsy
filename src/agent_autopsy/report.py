@@ -49,6 +49,20 @@ def collect(
     return traces, preds, errors
 
 
+def best_constant(traces: list[Trace]) -> list[Prediction]:
+    """Per source, the one step index that is most often the gold step on these traces. Chosen
+    on the scored traces themselves, so it is an in-sample upper bound, not a method."""
+    best = {}
+    for source in {t.source for t in traces}:
+        golds = [t.primary.step for t in traces if t.source == source and t.primary]
+        hits = {k: golds.count(k) for k in golds if k is not None}
+        best[source] = max(sorted(hits), key=hits.get) if hits else 0
+    return [
+        Prediction(t.steps[k].agent if (k := best[t.source]) < len(t.steps) else None, k)
+        for t in traces
+    ]
+
+
 def _f(x: float | None) -> str:
     return "—" if x is None else f"{x:.3f}"
 
@@ -203,6 +217,7 @@ def disagreement_table(rx: list[Trace], hc: list[Trace], mp: dict[str, Trace]) -
 
 def build(out: Path, data_dir: Path, runs: Runs, ref: str, fits_of: str | None, n: int) -> str:
     traces, preds, errors = collect(out, data_dir, runs)
+    preds["best constant step (in-sample)"] = best_constant(traces)
     parts = [f"## Methods (n = {len(traces)})", "", method_table(traces, preds, n)]
     if ref in preds:
         parts += ["", f"## Paired differences against {ref}", "", paired_table(traces, preds, ref)]

@@ -165,6 +165,7 @@ def cmd_eval(args) -> None:
 REPORT_METHODS = {
     "random": "random",
     "last-agent": "last_agent",
+    "position prior": "position_prior",
     "all-at-once": "all_at_once",
     "B": "autopsy_b",
 }
@@ -178,8 +179,12 @@ def cmd_report(args) -> None:
     else:
         hc = [t.id for t in load("whowhen-hc", args.data_dir) if t.id not in WHOWHEN_HC_IN_AGENTRX]
         datasets = {name: None for name in DEV_SETS} | {"whowhen-hc": ",".join(hc)}
+        if args.split == "dev-no-trail":
+            datasets = {k: v for k, v in datasets.items() if not k.startswith("trail-")}
     runs = {}
     for label, method in REPORT_METHODS.items():
+        if method == "position_prior" and args.split.startswith("dev"):
+            label += " (in-sample)"  # learned on these very traces
         runs[label] = {}
         for name, ids in datasets.items():
             ns = argparse.Namespace(
@@ -309,7 +314,7 @@ def main(argv: list[str] | None = None) -> None:
     p.set_defaults(func=cmd_eval)
 
     p = sub.add_parser("report", help="rebuild the result tables from finished runs")
-    p.add_argument("--split", choices=["dev", "test", "mpbench"], required=True)
+    p.add_argument("--split", choices=["dev", "dev-no-trail", "test", "mpbench"], required=True)
     p.add_argument("--model", required=True, help="provider:model the LLM methods ran with")
     p.add_argument("--no-ground-truth", action="store_true")
     p.add_argument("--n-boot", type=_positive, default=2000, help="resamples per method CI")

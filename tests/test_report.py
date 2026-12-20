@@ -97,7 +97,7 @@ def test_disagreement_counts_shared_runs_and_mpbench_majority():
 
 
 def test_report_cli_reads_the_run_ids_eval_writes(tmp_path, capsys):
-    for method in ("random", "last_agent"):
+    for method in ("random", "last_agent", "position_prior"):
         main(
             [
                 "--data-dir",
@@ -150,7 +150,7 @@ def test_report_cli_reads_the_run_ids_eval_writes(tmp_path, capsys):
 
 
 def test_report_cli_mpbench_split_reads_the_mast_runs(tmp_path, capsys):
-    for method in ("random", "last_agent"):
+    for method in ("random", "last_agent", "position_prior"):
         main(["--data-dir", str(FIX), "eval", "--dataset", "mpbench-manual", "--ids", "80",
               "--method", method, "--out", str(tmp_path)])  # fmt: skip
     for method in ("autopsy_b", "all_at_once"):
@@ -184,3 +184,24 @@ def test_report_cli_missing_run_is_a_one_line_error(tmp_path, capsys):
     with pytest.raises(SystemExit) as e:
         main([*args, "--n-boot", "0"])
     assert e.value.code == 2 and "must be at least 1" in capsys.readouterr().err
+
+
+def test_best_constant_picks_the_most_common_gold_step_per_source():
+    def trace(source, gold):
+        steps = [Step(i, f"A{i}", "x") for i in range(4)]
+        return Trace("t", source, "task", steps, [Label(f"A{gold}", gold)])
+
+    traces = [trace("s", 2), trace("s", 2), trace("s", 1), trace("u", 3)]
+    assert [(p.agent, p.step) for p in report.best_constant(traces)] == [
+        ("A2", 2),
+        ("A2", 2),
+        ("A2", 2),
+        ("A3", 3),
+    ]
+
+
+def test_report_dev_no_trail_split_needs_no_trail_runs(tmp_path):
+    with pytest.raises(SystemExit) as e:
+        main(["--data-dir", str(FIX), "report", "--split", "dev-no-trail", "--model", "m",
+              "--out", str(tmp_path)])  # fmt: skip
+    assert str(e.value).endswith("/whowhen-hc-random/predictions.jsonl")  # not a TRAIL run
