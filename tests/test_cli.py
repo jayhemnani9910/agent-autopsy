@@ -86,6 +86,18 @@ def test_quota_stop_exits_2_and_keeps_partial(tmp_path):
     assert not (run / "metrics.json").exists()
 
 
+def test_a_non_default_seed_gets_its_own_run(tmp_path):
+    args = ["--data-dir", str(FIX), "eval", "--dataset", "mast", "--method", "random"]
+    main([*args, "--out", str(tmp_path)])
+    main([*args, "--seed", "3", "--out", str(tmp_path)])
+    main([*args[:-1], "last_agent", "--seed", "3", "--out", str(tmp_path)])
+    assert sorted(p.name for p in tmp_path.glob("mast-*")) == [
+        "mast-last_agent",
+        "mast-random",
+        "mast-random-seed3",
+    ]
+
+
 def test_ids_filter(tmp_path):
     main(
         [

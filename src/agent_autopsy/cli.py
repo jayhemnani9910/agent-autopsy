@@ -67,6 +67,9 @@ def cmd_stats(args) -> None:
     print(_table(rows))
 
 
+SEEDED_METHODS = {"random", "binary_search"}
+
+
 def _run_id(name: str, args) -> str:
     run_id = f"{name}-{args.method}"
     if args.method in LLM_METHODS:
@@ -75,6 +78,9 @@ def _run_id(name: str, args) -> str:
             run_id += "-nogt"
     if args.strict_parse:
         run_id += "-strict"
+    seed = getattr(args, "seed", 0)
+    if seed and args.method in SEEDED_METHODS:
+        run_id += f"-seed{seed}"
     if args.ids:
         run_id += "-ids" + hashlib.sha256(args.ids.encode()).hexdigest()[:8]
     if args.limit is not None:
