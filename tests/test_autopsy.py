@@ -86,6 +86,12 @@ def test_symptoms_parse_dedupe_and_fall_back_to_last_step():
     assert find_symptoms(t, LLM(FakeLLM(["no idea"])), True) == [(4, "final step of a failed run")]
 
 
+def test_symptoms_keep_the_earliest_when_the_model_lists_too_many():
+    reply = "STEP 4: d\nSTEP 0: a\nSTEP 2: c\nSTEP 1: b"
+    out = find_symptoms(make_trace(), LLM(FakeLLM([reply])), True)
+    assert [k for k, _ in out] == [0, 1, 2]
+
+
 def test_symptom_prompt_shows_answer_and_rule_flags_only_when_asked():
     t = make_trace()
     fake = FakeLLM(["STEP 4: x"])

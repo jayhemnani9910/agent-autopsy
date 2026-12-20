@@ -117,7 +117,7 @@ def find_symptoms(trace: Trace, llm: LLM, with_ground_truth: bool) -> list[tuple
             found[k] = m.group(2).strip()
     if not found:
         found[len(trace.steps) - 1] = "final step of a failed run"
-    return sorted(found.items())[-MAX_SYMPTOMS:]
+    return sorted(found.items())[:MAX_SYMPTOMS]
 
 
 # --- stage 2: backward trace ---
