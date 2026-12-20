@@ -26,7 +26,13 @@ from agent_autopsy.methods import (
 )
 from agent_autopsy.methods.autopsy import autopsy
 from agent_autopsy.schema import Trace
-from agent_autopsy.splits import DEV_SETS, TEST_SETS, WHOWHEN_HC_IN_AGENTRX, mpbench_mast_ids
+from agent_autopsy.splits import (
+    DEV_SETS,
+    TEST_SETS,
+    WHOWHEN_HC_IN_AGENTRX,
+    dev_traces,
+    mpbench_mast_ids,
+)
 from agent_autopsy.stats import dataset_stats
 
 
@@ -50,6 +56,8 @@ def _predict(method: str, trace: Trace, llm: LLM | None, vocab: list[str], args)
         return baselines.random_guess(trace, seed=args.seed, categories=vocab)
     if method == "last_agent":
         return baselines.last_agent(trace)
+    if method == "position_prior":
+        return baselines.position_prior(trace, args.priors)
     assert llm is not None
     gt = not args.no_ground_truth
     if method in AUTOPSY_METHODS:
@@ -99,6 +107,11 @@ def cmd_eval(args) -> None:
     config = load_config(args.config)
     names = args.dataset or list(DATASETS)
     ledger = args.out / "ledger.jsonl"
+    args.priors = (
+        baselines.learn_position_priors(dev_traces(args.data_dir))
+        if args.method == "position_prior"
+        else None
+    )
     rows = []
     for name in names:
         traces = load(name, args.data_dir)
@@ -139,6 +152,8 @@ def cmd_eval(args) -> None:
         _write_predictions(run_dir / "predictions.jsonl", traces, preds)
         (run_dir / "predictions.partial.jsonl").unlink(missing_ok=True)
         result = {**metrics.evaluate(traces, preds), "n_errors": errors}
+        if args.priors is not None:
+            result["position_priors"] = args.priors  # learned on dev
         if llm is not None:
             usage = summarize_ledger(ledger, tag_prefix=f"{run_id}/", since=started)
             result.update({f"llm_{k}": v for k, v in usage.items()})

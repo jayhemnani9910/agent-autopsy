@@ -1,5 +1,10 @@
 from agent_autopsy.llm import LLM, FakeLLM
-from agent_autopsy.methods.baselines import last_agent, random_guess
+from agent_autopsy.methods.baselines import (
+    last_agent,
+    learn_position_priors,
+    position_prior,
+    random_guess,
+)
 from agent_autopsy.methods.whowhen import (
     all_at_once,
     binary_search,
@@ -133,3 +138,17 @@ def test_predictions_say_when_the_answer_could_not_be_read():
     assert not step_by_step(t, LLM(FakeLLM(["Yes, it is wrong."]))).parsed
     assert binary_search(t, LLM(FakeLLM(["upper half"]))).parsed
     assert not binary_search(t, LLM(FakeLLM(["upper half", "unsure"]))).parsed
+
+
+def test_position_prior_learns_the_median_relative_position_per_source():
+    def trace(source, n, gold):
+        steps = [Step(i, f"A{i}", "x") for i in range(n)]
+        return Trace("t", source, "task", steps, [Label(f"A{gold}", gold)])
+
+    dev = [trace("s", 11, 2), trace("s", 5, 1), trace("s", 3, 2), trace("u", 3, 2)]
+    priors = learn_position_priors(dev)
+    assert priors == {"s": 0.25, "u": 1.0, "*": 0.625}
+    p = position_prior(trace("s", 9, 0), priors)
+    assert (p.agent, p.step) == ("A2", 2)
+    assert position_prior(trace("unseen", 9, 0), priors).step == 5  # pooled
+    assert position_prior(trace("s", 0, 0), priors).step is None

@@ -194,3 +194,10 @@ def test_tau_cf_keeps_finished_rows_and_exits_2_on_quota(tmp_path, monkeypatch):
     assert e.value.code == 2
     results = tmp_path / "agentrx-tau-tau_cf-ollama_qwen3.5_9b" / "results.jsonl"
     assert len(results.read_text().splitlines()) == 1
+
+
+def test_position_prior_is_learned_on_dev_and_saved_with_the_metrics(tmp_path):
+    args = ["--data-dir", str(FIX), "eval", "--dataset", "agentrx-tau", "--method"]
+    main([*args, "position_prior", "--out", str(tmp_path)])
+    metrics = json.loads((tmp_path / "agentrx-tau-position_prior" / "metrics.json").read_text())
+    assert set(metrics["position_priors"]) >= {"*"}
