@@ -150,3 +150,9 @@ def test_paired_bootstrap_diff_sees_a_consistent_edge():
     assert out["p_a_not_better"] < 0.01
     same = paired_bootstrap_diff(traces, a, a, n=100)
     assert same["diff"] == 0 and same["ci"] == (0, 0) and same["p_a_not_better"] == 1
+
+
+def test_paired_bootstrap_diff_is_a_clear_error_when_undefined():
+    no_step = Trace("t", "s", "task", [Step(0, "a", "x")], [Label("a", None)])
+    with pytest.raises(ValueError, match="undefined"):
+        paired_bootstrap_diff([no_step], [Prediction("a", 0)], [Prediction("a", 0)])

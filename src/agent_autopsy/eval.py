@@ -194,6 +194,8 @@ def paired_bootstrap_diff(
         v = diff([traces[i] for i in idx], [pairs[i] for i in idx])
         if v is not None:
             values.append(v)
+    if not values:
+        raise ValueError("stat was undefined on every resample")
     values.sort()
     tail = (1 - level) / 2
     return {
