@@ -11,7 +11,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from agent_autopsy import eval as metrics
-from agent_autopsy import report
+from agent_autopsy import pins, report
 from agent_autopsy.backends import get_backend
 from agent_autopsy.config import load_config, load_dotenv
 from agent_autopsy.llm import LLM, BudgetExceeded, ContextTooLong, QuotaExhausted, summarize_ledger
@@ -103,10 +103,33 @@ def _write_predictions(path: Path, traces: list[Trace], preds: list[Prediction])
             f.write(json.dumps({"trace_id": t.id, **asdict(p)}) + "\n")
 
 
+def _data_versions(data_dir: Path, names: list[str]) -> dict | str:
+    """The pinned versions of the data a run reads; fails if a pinned data dir has changed."""
+    if not (data_dir / pins.MARKER).exists():
+        return "unpinned (run `autopsy check-data`)"
+    try:
+        return pins.check(data_dir, names)
+    except pins.DataMismatch as e:
+        raise SystemExit(f"autopsy: {e}") from e
+
+
+def cmd_check_data(args) -> None:
+    names = [n for n in DATASETS if n in args.dataset] if args.dataset else list(DATASETS)
+    try:
+        found = pins.check(args.data_dir, names)
+    except pins.DataMismatch as e:
+        raise SystemExit(f"autopsy check-data: {e}") from e
+    if not args.dataset:  # every source matches: runs on this dir are checked from now on
+        (args.data_dir / pins.MARKER).write_text(json.dumps(found, indent=1) + "\n")
+    for source, v in found.items():
+        print(f"{source}: {v['rev'][:12]} ok")
+
+
 def cmd_eval(args) -> None:
     config = load_config(args.config)
     names = args.dataset or list(DATASETS)
     ledger = args.out / "ledger.jsonl"
+    data = _data_versions(args.data_dir, names)
     args.priors = (
         baselines.learn_position_priors(dev_traces(args.data_dir))
         if args.method == "position_prior"
@@ -151,7 +174,7 @@ def cmd_eval(args) -> None:
                 raise SystemExit(2) from e
         _write_predictions(run_dir / "predictions.jsonl", traces, preds)
         (run_dir / "predictions.partial.jsonl").unlink(missing_ok=True)
-        result = {**metrics.evaluate(traces, preds), "n_errors": errors}
+        result = {**metrics.evaluate(traces, preds), "n_errors": errors, "data": data}
         if args.priors is not None:
             result["position_priors"] = args.priors  # learned on dev
         if llm is not None:
@@ -291,6 +314,10 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("stats", help="summarize datasets")
     p.add_argument("--dataset", action="append", choices=list(DATASETS))
     p.set_defaults(func=cmd_stats)
+
+    p = sub.add_parser("check-data", help="check the data against the pinned versions")
+    p.add_argument("--dataset", action="append", choices=list(DATASETS))
+    p.set_defaults(func=cmd_check_data)
 
     p = sub.add_parser("eval", help="run a method on datasets and score it")
     p.add_argument(
