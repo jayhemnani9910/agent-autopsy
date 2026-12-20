@@ -127,6 +127,7 @@ def category_metrics(traces: Sequence[Trace], preds: Sequence[Prediction]) -> di
 def evaluate(traces: Sequence[Trace], preds: Sequence[Prediction]) -> dict:
     out = {
         "n_traces": len(traces),
+        "n_unparsed": sum(not p.parsed for p in preds),
         **attribution_metrics(traces, preds),
         **upstream_substring_metrics(traces, preds),
     }

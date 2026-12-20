@@ -92,6 +92,11 @@ def test_symptoms_keep_the_earliest_when_the_model_lists_too_many():
     assert [k for k, _ in out] == [0, 1, 2]
 
 
+def test_autopsy_marks_a_fallback_to_the_last_step_as_unparsed():
+    assert run("B", [("List up to 3 steps", "no idea"), *SCRIPT[1:]])[0].parsed is False
+    assert run("B")[0].parsed is True
+
+
 def test_symptom_prompt_shows_answer_and_rule_flags_only_when_asked():
     t = make_trace()
     fake = FakeLLM(["STEP 4: x"])

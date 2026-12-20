@@ -108,6 +108,7 @@ def parse_all_at_once(text: str, agents: list[str] = (), strict: bool = False) -
         step=step_no,
         reason=reason.group(1).strip() if reason else "",
         raw=text,
+        parsed=step_no is not None,
     )
 
 
@@ -118,6 +119,7 @@ def step_by_step(trace: Trace, llm: LLM, with_ground_truth: bool = True) -> Pred
     """Ask about each step in turn; blame the first one judged an error. None if none is."""
     history = ""
     raw = []
+    parsed = True  # every answer started "1. Yes" or "1. No"
     for s in trace.steps:
         history += f"Step {s.index} - {_speaker(s)}: {s.content}\n"
         prompt = (
@@ -136,14 +138,16 @@ def step_by_step(trace: Trace, llm: LLM, with_ground_truth: bool = True) -> Pred
         ]
         answer = llm(messages, MAX_TOKENS).strip()
         raw.append(answer)
+        parsed = parsed and answer.lower().startswith(("1. yes", "1. no"))
         if answer.lower().startswith("1. yes"):
             return Prediction(
                 agent=s.agent,
                 step=s.index,
                 reason=answer.split("Reason:", 1)[-1].strip(),
                 raw="\n---\n".join(raw),
+                parsed=parsed,
             )
-    return Prediction(agent=None, step=None, raw="\n---\n".join(raw))
+    return Prediction(agent=None, step=None, raw="\n---\n".join(raw), parsed=parsed)
 
 
 # --- Binary Search ---
@@ -173,6 +177,7 @@ def binary_search(
     answer_line = _answer_line(trace, with_ground_truth)
     start, end = 0, len(trace.steps) - 1
     raw = []
+    parsed = True  # every answer named a half
     while start < end:
         segment = trace.steps[start : end + 1]
         chat_content = "\n".join(f"{_speaker(s)}: {s.content}" for s in segment)
@@ -200,9 +205,10 @@ def binary_search(
             upper = False
         else:
             upper = rng.randint(0, 1) == 0
+            parsed = False
         if upper:
             end = mid
         else:
             start = min(mid + 1, end)
     step = trace.steps[start]
-    return Prediction(agent=step.agent, step=step.index, raw="\n---\n".join(raw))
+    return Prediction(agent=step.agent, step=step.index, raw="\n---\n".join(raw), parsed=parsed)

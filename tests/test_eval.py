@@ -156,3 +156,9 @@ def test_paired_bootstrap_diff_is_a_clear_error_when_undefined():
     no_step = Trace("t", "s", "task", [Step(0, "a", "x")], [Label("a", None)])
     with pytest.raises(ValueError, match="undefined"):
         paired_bootstrap_diff([no_step], [Prediction("a", 0)], [Prediction("a", 0)])
+
+
+def test_evaluate_counts_unparsed_predictions():
+    t = Trace("t", "s", "task", [Step(0, "a", "x")], [Label("a", 0)])
+    out = evaluate([t, t], [Prediction("a", 0), Prediction(None, None, parsed=False)])
+    assert out["n_unparsed"] == 1

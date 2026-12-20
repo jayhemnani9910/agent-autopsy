@@ -31,6 +31,7 @@ BUDGET_CHARS = 60_000  # whole-trace prompts; ~20k tokens, fits a 32k context
 STEP_CHARS = 3_000  # one step shown on its own
 MAX_SYMPTOMS = 3
 TOP_K = 3
+NO_SYMPTOMS = "final step of a failed run"  # the fallback when no step could be parsed
 SYSTEM = {"role": "system", "content": "You analyze failed runs of LLM multi-agent systems."}
 
 _FLAG = re.compile(
@@ -116,7 +117,7 @@ def find_symptoms(trace: Trace, llm: LLM, with_ground_truth: bool) -> list[tuple
         if 0 <= k < len(trace.steps) and k not in found:
             found[k] = m.group(2).strip()
     if not found:
-        found[len(trace.steps) - 1] = "final step of a failed run"
+        found[len(trace.steps) - 1] = NO_SYMPTOMS
     return sorted(found.items())[:MAX_SYMPTOMS]
 
 
@@ -285,6 +286,12 @@ def autopsy(
     reason, cats = "", []
     if variant in ("A", "B"):  # explaining never changes the chosen step
         reason, cats = explain(trace, llm, k, with_ground_truth, categories)
+    parsed = stages["symptoms"][0][1] != NO_SYMPTOMS
     return Prediction(
-        agent=trace.steps[k].agent, step=k, reason=reason, categories=cats, raw=json.dumps(stages)
+        agent=trace.steps[k].agent,
+        step=k,
+        reason=reason,
+        categories=cats,
+        raw=json.dumps(stages),
+        parsed=parsed,
     )
