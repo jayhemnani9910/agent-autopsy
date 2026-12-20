@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import email.utils
 import json
 import os
 import shutil
@@ -45,13 +46,28 @@ def post_json(
             if (e.code != 429 and e.code < 500) or attempt == max_retries:
                 raise RuntimeError(f"HTTP {e.code} from {url}: {detail[:500]}") from e
             retry_after = e.headers.get("retry-after") if e.headers else None
-            delay = float(retry_after) if retry_after else min(2**attempt * 2, 120)
+            delay = _retry_delay(retry_after, min(2**attempt * 2, 120))
         except (urllib.error.URLError, TimeoutError) as e:
             if attempt == max_retries:
                 raise RuntimeError(f"cannot reach {url}: {e}") from e
             delay = min(2**attempt * 2, 120)
         sleep(delay)
     raise AssertionError("unreachable")
+
+
+def _retry_delay(retry_after: str | None, backoff: float) -> float:
+    """Seconds to wait: Retry-After as seconds or as an HTTP date, else the backoff."""
+    if not retry_after:
+        return backoff
+    try:
+        return float(retry_after)
+    except ValueError:
+        pass
+    try:
+        when = email.utils.parsedate_to_datetime(retry_after)
+    except (TypeError, ValueError):
+        return backoff
+    return max(0.0, when.timestamp() - time.time())
 
 
 def _split_system(messages: list[dict]) -> tuple[str, list[dict]]:

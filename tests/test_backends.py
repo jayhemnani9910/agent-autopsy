@@ -1,6 +1,7 @@
 import json
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -23,8 +24,10 @@ class Server:
             def do_POST(self):
                 n = int(self.headers["content-length"])
                 outer.bodies.append(json.loads(self.rfile.read(n)))
-                status, body = outer.replies.pop(0)
+                status, body, *headers = outer.replies.pop(0)
                 self.send_response(status)
+                for k, v in (headers[0] if headers else {}).items():
+                    self.send_header(k, v)
                 self.end_headers()
                 self.wfile.write(json.dumps(body).encode())
 
@@ -59,6 +62,22 @@ def test_retries_429_and_5xx_with_backoff(server):
     assert post_json(s.url, {"a": 1}, {}, max_retries=3, sleep=slept.append) == {"ok": 1}
     assert slept == [2, 4]
     assert s.bodies == [{"a": 1}] * 3
+
+
+def test_retry_after_in_seconds_or_as_an_http_date(server):
+    from email.utils import formatdate
+
+    s = server(
+        [
+            (429, {}, {"Retry-After": "7"}),
+            (503, {}, {"Retry-After": formatdate(time.time() + 30, usegmt=True)}),
+            (503, {}, {"Retry-After": "soon"}),
+            (200, {"ok": 1}),
+        ]
+    )
+    slept = []
+    assert post_json(s.url, {}, {}, max_retries=3, sleep=slept.append) == {"ok": 1}
+    assert slept[0] == 7 and 25 < slept[1] <= 30 and slept[2] == 8  # 8: the backoff
 
 
 def test_gives_up_after_max_retries(server):
