@@ -104,11 +104,14 @@ def test_mpbench_manual_reads_console_logs_and_whowhen_runs():
     assert [lb.step for lb in hc.labels] == [12, 20]
 
 
-def test_mpbench_category_tie_goes_to_the_first_annotator():
+def test_mpbench_category_needs_two_annotators_to_agree():
     def mark(cat):
         return {"annotation": [{"step": 0, "fail_annotation": "1", "fail_category": cat}]}
 
     steps = [Step(0, "a", "x")]
-    for order in (["Zeta", "Alpha", "Mid"], ["Alpha", "Zeta", "Mid"]):
-        (label,) = _majority_labels([mark(c) for c in order], steps)
-        assert label.category == order[0]
+    (label,) = _majority_labels([mark(c) for c in ["Zeta", "Alpha", "Alpha"]], steps)
+    assert label.category == "Alpha"
+    (label,) = _majority_labels([mark(c) for c in ["Zeta", "Alpha", "Mid"]], steps)
+    assert label.category is None and label.extra["categories"] == ["Zeta", "Alpha", "Mid"]
+    (label,) = _majority_labels([mark(c) for c in ["", "", "Mid"]], steps)
+    assert label.category is None

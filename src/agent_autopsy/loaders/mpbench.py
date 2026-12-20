@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -97,12 +97,13 @@ def _majority_labels(files: list[dict], steps: list[Step]) -> list[Label]:
         if len(marks) < need:
             continue
         cats = [m.get("fail_category", "") for m in marks]
+        top, votes = Counter(c for c in cats if c).most_common(1)[0] if any(cats) else ("", 0)
         labels.append(
             Label(
                 agent=steps[step].agent if step < len(steps) else None,
                 step=step,
                 reason=marks[0].get("fail_reason", ""),
-                category=max(dict.fromkeys(cats), key=cats.count) or None,  # ties: first listed
+                category=top if votes >= 2 else None,  # no category 2 annotators share: unknown
                 extra={"votes": len(marks), "categories": cats},
             )
         )
