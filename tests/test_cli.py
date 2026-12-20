@@ -169,3 +169,28 @@ def test_every_command_reads_keys_from_dotenv(tmp_path, monkeypatch):
     (tmp_path / ".env").write_text("GEMINI_API_KEY=from-dotenv\n")
     main(["--data-dir", str(FIX), "stats", "--dataset", "mast"])
     assert os.environ["GEMINI_API_KEY"] == "from-dotenv"
+
+
+def test_tau_cf_keeps_finished_rows_and_exits_2_on_quota(tmp_path, monkeypatch):
+    from agent_autopsy import tau_replay
+    from agent_autopsy.llm import QuotaExhausted
+
+    run = tmp_path / "b-run"
+    run.mkdir()
+    pred = {"trace_id": "2", "agent": "a", "step": 4, "raw": json.dumps({"symptoms": [[4, "x"]]})}
+    (run / "predictions.jsonl").write_text((json.dumps(pred) + "\n") * 2)
+    calls = []
+
+    def fake(task, traj, candidates, llm, samples, max_steps):
+        calls.append(1)
+        if len(calls) == 2:
+            raise QuotaExhausted("daily quota")
+        return {k: {"redo": 0.0, "keep": 0.0, "delta": 0.0} for k in candidates}
+
+    monkeypatch.setattr(tau_replay, "executed_deltas", fake)
+    with pytest.raises(SystemExit) as e:
+        main(["--data-dir", str(FIX), "tau-cf", "--model", "ollama:qwen3.5:9b",
+              "--symptoms-from", "b-run", "--out", str(tmp_path)])  # fmt: skip
+    assert e.value.code == 2
+    results = tmp_path / "agentrx-tau-tau_cf-ollama_qwen3.5_9b" / "results.jsonl"
+    assert len(results.read_text().splitlines()) == 1

@@ -201,6 +201,7 @@ def cmd_tau_cf(args) -> None:
     ]
     run_id = "agentrx-tau-tau_cf-" + re.sub(r"[^A-Za-z0-9.]+", "_", args.model)
     (args.out / run_id).mkdir(parents=True, exist_ok=True)
+    results = (args.out / run_id / "results.jsonl").open("w")  # a row as each run finishes
     rows = []
     skipped = 0
     for p in preds:
@@ -212,9 +213,14 @@ def cmd_tau_cf(args) -> None:
         trace, run = traces[p["trace_id"]], runs[p["trace_id"]]
         candidates = [k for k, _ in symptoms] or [p["step"]]
         llm.tag = f"{run_id}/{trace.id}"
-        deltas = tau_replay.executed_deltas(
-            run["info"]["task"], run["traj"], candidates, llm, args.samples, args.max_steps
-        )
+        try:
+            deltas = tau_replay.executed_deltas(
+                run["info"]["task"], run["traj"], candidates, llm, args.samples, args.max_steps
+            )
+        except (QuotaExhausted, BudgetExceeded) as e:
+            print(f"stopped {run_id} after {len(rows)} runs: {e}")
+            print("re-run the same command to resume; finished calls come from the cache")
+            raise SystemExit(2) from e
         best = max(candidates, key=lambda k: (deltas[k]["delta"], -candidates.index(k)))
         rows.append(
             {
@@ -226,8 +232,9 @@ def cmd_tau_cf(args) -> None:
             }
         )
         print(json.dumps(rows[-1]), flush=True)
-    with (args.out / run_id / "results.jsonl").open("w") as f:
-        f.writelines(json.dumps(r) + "\n" for r in rows)
+        results.write(json.dumps(rows[-1]) + "\n")
+        results.flush()
+    results.close()
     deltas = [[c["delta"] for c in r["candidates"].values()] for r in rows]
     counts = {
         "AgentRx root among B's flagged steps": sum(
