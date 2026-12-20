@@ -174,3 +174,10 @@ def report_run_id(dataset, method, ids):
         ids=ids, limit=None,
     )  # fmt: skip
     return _run_id(dataset, ns)
+
+
+def test_report_cli_missing_run_is_a_one_line_error(tmp_path, capsys):
+    args = ["--data-dir", str(FIX), "report", "--split", "test", "--model", "m"]
+    with pytest.raises(SystemExit) as e:
+        main([*args, "--out", str(tmp_path)])
+    assert str(e.value).startswith("autopsy report: random: no finished run at ")

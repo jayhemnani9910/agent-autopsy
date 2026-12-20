@@ -176,7 +176,10 @@ def cmd_report(args) -> None:
                 limit=None,
             )
             runs[label][name] = _run_id(name, ns)
-    print(report.build(args.out, args.data_dir, runs, "B", "all-at-once", args.n_boot))
+    try:
+        print(report.build(args.out, args.data_dir, runs, "B", "all-at-once", args.n_boot))
+    except (FileNotFoundError, ValueError) as e:
+        raise SystemExit(f"autopsy report: {e}") from e
 
 
 def cmd_tau_cf(args) -> None:
