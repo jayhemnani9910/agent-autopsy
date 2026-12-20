@@ -192,7 +192,7 @@ def get_backend(spec: str, cfg: ModelConfig) -> Backend:
     """`spec` is "provider:model", e.g. "gemini:gemini-2.5-flash" or "ollama:qwen3:8b"."""
     provider, _, model = spec.partition(":")
     if provider == "fake":
-        return FakeLLM()
+        return FakeLLM(["fake reply"])
     backends = {"gemini": GeminiBackend, "anthropic": AnthropicBackend, "ollama": OllamaBackend}
     if provider not in backends or not model:
         raise ValueError(f"bad model spec {spec!r}; use one of {sorted(backends)}:<model>")

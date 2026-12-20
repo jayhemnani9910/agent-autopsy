@@ -16,6 +16,9 @@ from zoneinfo import ZoneInfo
 
 from agent_autopsy.config import ModelConfig
 
+# Settings that change what a model returns for the same prompt, so part of the cache key.
+GEN_FIELDS = ("num_ctx", "think", "thinking_budget", "thinking_level", "thinking_headroom")
+
 
 class QuotaExhausted(RuntimeError):
     """The model's daily request quota is used up. Re-run later; the cache keeps finished work."""
@@ -108,6 +111,10 @@ class LLM:
                 f"{self.ledger} is missing but {self.cache_dir} has results, so past spend is "
                 f"unknown; restore the ledger, or create it empty to reset spend to $0"
             )
+        self._gen = {
+            f: getattr(self.cfg, f) for f in GEN_FIELDS if getattr(self.cfg, f) is not None
+        }
+        self._legacy_ok = self._check_legacy_settings()
         rows = read_ledger(self.ledger)
         self.spent = sum(r["cost_usd"] or 0.0 for r in rows if not r.get("free"))
         now = clock()
@@ -118,11 +125,29 @@ class LLM:
             if r["model"] == backend.model and not r["cached"] and now - r["ts"] < 86400
         )
 
+    def _check_legacy_settings(self) -> bool:
+        """Entries written before generation settings were part of the key have the old key.
+        They are trusted only under the settings this model had the first time this cache was
+        opened with the new key (recorded in legacy_settings.json), so changing a setting
+        later never reuses them."""
+        if not self.cache_dir:
+            return False
+        path = self.cache_dir / "legacy_settings.json"
+        seen = json.loads(path.read_text()) if path.exists() else {}
+        if self.backend.model not in seen:
+            seen[self.backend.model] = self._gen
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(seen, indent=1, sort_keys=True) + "\n")
+        return seen[self.backend.model] == self._gen
+
+    def _key(self, *parts) -> str:
+        return hashlib.sha256(json.dumps(list(parts), sort_keys=True).encode()).hexdigest()
+
     def __call__(self, messages: list[dict], max_tokens: int = 1024) -> str:
-        key = hashlib.sha256(
-            json.dumps([self.backend.model, messages, max_tokens], sort_keys=True).encode()
-        ).hexdigest()
+        key = self._key(self.backend.model, messages, max_tokens, self._gen)
         cached = self._cache_get(key)
+        if cached is None and self._legacy_ok:
+            cached = self._cache_get(self._key(self.backend.model, messages, max_tokens))
         if cached is not None:
             self._log(cached, 0.0, cached=True)
             return cached.text
@@ -131,7 +156,8 @@ class LLM:
         start = self._clock()
         result = self.backend.complete(messages, max_tokens)
         self._recent.append((start, result.input_tokens))
-        self._cache_put(key, result)
+        if result.text.strip():  # an empty reply is retried next time, not kept
+            self._cache_put(key, result)
         self._log(result, self._clock() - start, cached=False)
         return result.text
 

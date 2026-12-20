@@ -188,3 +188,37 @@ def test_paid_calls_refused_when_ledger_lost_but_cache_remains(tmp_path):
     # an explicit reset: create the ledger empty
     ledger.touch()
     assert LLM(FakeLLM(["a"]), ledger=ledger, cache_dir=cache, cfg=PAID).spent == 0.0
+
+
+def test_cache_key_includes_generation_settings(tmp_path):
+    cache = tmp_path / "c"
+    fake = FakeLLM(["a", "b", "c"])
+    assert LLM(fake, cache_dir=cache, cfg=ModelConfig(free=True, think=False))(MSG) == "a"
+    assert LLM(fake, cache_dir=cache, cfg=ModelConfig(free=True, think=False))(MSG) == "a"
+    assert LLM(fake, cache_dir=cache, cfg=ModelConfig(free=True, think=True))(MSG) == "b"
+    assert LLM(fake, cache_dir=cache, cfg=ModelConfig(free=True, num_ctx=8))(MSG) == "c"
+    assert len(fake.calls) == 3
+
+
+def test_old_cache_entries_hit_only_under_the_settings_first_seen(tmp_path):
+    import hashlib
+
+    cache = tmp_path / "c"
+    cache.mkdir()
+    old_key = hashlib.sha256(json.dumps(["fake", MSG, 1024], sort_keys=True).encode()).hexdigest()
+    (cache / f"{old_key}.json").write_text(
+        json.dumps({"text": "old", "input_tokens": 1, "output_tokens": 1})
+    )
+    same = ModelConfig(free=True, think=False)
+    assert LLM(FakeLLM(["new"]), cache_dir=cache, cfg=same)(MSG) == "old"
+    assert LLM(FakeLLM(["new"]), cache_dir=cache, cfg=same)(MSG) == "old"
+    changed = ModelConfig(free=True, think=True)
+    assert LLM(FakeLLM(["new"]), cache_dir=cache, cfg=changed)(MSG) == "new"
+
+
+def test_empty_reply_is_not_cached(tmp_path):
+    fake = FakeLLM(["", "ok"])
+    llm = LLM(fake, cache_dir=tmp_path / "c")
+    assert llm(MSG) == ""
+    assert llm(MSG) == "ok"
+    assert llm(MSG) == "ok" and len(fake.calls) == 2
