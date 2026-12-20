@@ -34,6 +34,8 @@ def _answer_line(trace: Trace, with_ground_truth: bool) -> str:
 def all_at_once(
     trace: Trace, llm: LLM, with_ground_truth: bool = True, strict: bool = False
 ) -> Prediction:
+    if not trace.steps:
+        return Prediction(agent=None, step=None, raw="empty trace")
     chat_content = "\n".join(f"{_speaker(s)}: {s.content}" for s in trace.steps)
     prompt = (
         "You are an AI assistant tasked with analyzing a multi-agent conversation history when solving a real world problem. "

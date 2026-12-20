@@ -82,6 +82,12 @@ def test_all_at_once_prompt_and_ground_truth_toggle():
     assert "The Answer for the problem is" not in fake.calls[1][1]["content"]
 
 
+def test_all_at_once_on_an_empty_trace_makes_no_call():
+    fake = FakeLLM(["Agent Name: Coder\nStep Number: 0"])
+    p = all_at_once(make_trace(0), LLM(fake))
+    assert (p.agent, p.step) == (None, None) and fake.calls == []
+
+
 def test_step_by_step_stops_at_first_yes():
     fake = FakeLLM(["1. No.\n2. Reason: fine"] * 3 + ["1. Yes.\n2. Reason: bad sum"])
     p = step_by_step(make_trace(), LLM(fake))
