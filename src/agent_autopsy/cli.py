@@ -97,7 +97,6 @@ def _write_predictions(path: Path, traces: list[Trace], preds: list[Prediction])
 
 def cmd_eval(args) -> None:
     config = load_config(args.config)
-    load_dotenv()
     names = args.dataset or list(DATASETS)
     ledger = args.out / "ledger.jsonl"
     rows = []
@@ -287,6 +286,7 @@ def main(argv: list[str] | None = None) -> None:
     p.set_defaults(func=cmd_tau_cf)
 
     args = parser.parse_args(argv)
+    load_dotenv()  # API keys kept in .env, for every command
     args.func(args)
 
 

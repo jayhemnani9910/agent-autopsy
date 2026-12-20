@@ -157,3 +157,13 @@ def test_tau_cf_picks_the_flagged_step_with_the_largest_executed_delta(
     assert "| largest executed delta is the root | 1 |" in out
     assert "| every delta = 0 | 0 |" in out
     assert "| largest delta shared by 2+ flagged steps | 0 |" in out
+
+
+def test_every_command_reads_keys_from_dotenv(tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.setattr(os, "environ", {})
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("GEMINI_API_KEY=from-dotenv\n")
+    main(["--data-dir", str(FIX), "stats", "--dataset", "mast"])
+    assert os.environ["GEMINI_API_KEY"] == "from-dotenv"
