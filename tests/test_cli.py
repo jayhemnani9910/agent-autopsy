@@ -107,6 +107,19 @@ def test_ids_filter(tmp_path):
     assert [json.loads(x)["trace_id"] for x in lines] == ["ChatDev-ProgramDev-3-1"]
 
 
+def test_category_vocab_comes_from_the_whole_dataset_not_the_filtered_traces(tmp_path, monkeypatch):
+    from agent_autopsy.methods import baselines
+
+    seen = []
+    real = baselines.random_guess
+    monkeypatch.setattr(
+        baselines, "random_guess", lambda t, seed, categories: seen.append(categories) or real(t)
+    )
+    args = ["--data-dir", str(FIX), "eval", "--dataset", "mast", "--method", "random"]
+    main([*args, "--ids", "ChatDev-ProgramDev-0-0", "--out", str(tmp_path)])
+    assert seen == [["2.2", "2.3"]]  # that trace has no gold categories of its own
+
+
 def test_tau_cf_picks_the_flagged_step_with_the_largest_executed_delta(
     tmp_path, capsys, monkeypatch
 ):

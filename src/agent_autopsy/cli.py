@@ -97,11 +97,11 @@ def cmd_eval(args) -> None:
     rows = []
     for name in names:
         traces = load(name, args.data_dir)
+        vocab = metrics.category_vocab(traces)  # from the whole dataset, before any filter
         if args.ids:
             wanted = set(args.ids.split(","))
             traces = [t for t in traces if t.id in wanted]
         traces = traces[: args.limit]
-        vocab = metrics.category_vocab(traces)
         run_id = _run_id(name, args)
         run_dir = args.out / run_id
         llm = None
