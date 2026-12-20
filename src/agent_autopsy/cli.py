@@ -202,9 +202,15 @@ def cmd_tau_cf(args) -> None:
     run_id = "agentrx-tau-tau_cf-" + re.sub(r"[^A-Za-z0-9.]+", "_", args.model)
     (args.out / run_id).mkdir(parents=True, exist_ok=True)
     rows = []
+    skipped = 0
     for p in preds:
+        try:
+            symptoms = json.loads(p["raw"])["symptoms"]
+        except (json.JSONDecodeError, KeyError, TypeError):  # context overflow, empty trace
+            skipped += 1
+            continue
         trace, run = traces[p["trace_id"]], runs[p["trace_id"]]
-        candidates = [k for k, _ in json.loads(p["raw"])["symptoms"]] or [p["step"]]
+        candidates = [k for k, _ in symptoms] or [p["step"]]
         llm.tag = f"{run_id}/{trace.id}"
         deltas = tau_replay.executed_deltas(
             run["info"]["task"], run["traj"], candidates, llm, args.samples, args.max_steps
@@ -233,6 +239,8 @@ def cmd_tau_cf(args) -> None:
         "every delta = 0": sum(all(x == 0 for x in d) for d in deltas),
         "largest delta shared by 2+ flagged steps": sum(d.count(max(d)) > 1 for d in deltas),
     }
+    if skipped:
+        print(f"\nskipped {skipped} predictions with no symptoms (context overflow or empty trace)")
     print(f"\n| over {len(rows)} tau failures | runs |\n|---|---|")
     for name, count in counts.items():
         print(f"| {name} | {count} |")

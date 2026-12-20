@@ -141,7 +141,8 @@ def test_tau_cf_picks_the_flagged_step_with_the_largest_executed_delta(
     run.mkdir()
     raw = json.dumps({"symptoms": [[4, "x"], [6, "y"], [9, "z"]]})
     pred = {"trace_id": "2", "agent": "assistant", "step": 4, "raw": raw}
-    (run / "predictions.jsonl").write_text(json.dumps(pred) + "\n")
+    overflow = {"trace_id": "2", "agent": None, "step": None, "raw": "error: too long"}
+    (run / "predictions.jsonl").write_text(json.dumps(pred) + "\n" + json.dumps(overflow) + "\n")
 
     def fake(task, traj, candidates, llm, samples, max_steps):
         return {k: {"redo": 0.0, "keep": 0.0, "delta": 1.0 if k == 6 else 0.0} for k in candidates}
@@ -157,6 +158,7 @@ def test_tau_cf_picks_the_flagged_step_with_the_largest_executed_delta(
     assert "| largest executed delta is the root | 1 |" in out
     assert "| every delta = 0 | 0 |" in out
     assert "| largest delta shared by 2+ flagged steps | 0 |" in out
+    assert "skipped 1 predictions with no symptoms" in out
 
 
 def test_every_command_reads_keys_from_dotenv(tmp_path, monkeypatch):
