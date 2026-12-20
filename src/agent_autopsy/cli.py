@@ -213,15 +213,16 @@ def cmd_tau_cf(args) -> None:
         print(json.dumps(rows[-1]), flush=True)
     with (args.out / run_id / "results.jsonl").open("w") as f:
         f.writelines(json.dumps(r) + "\n" for r in rows)
+    deltas = [[c["delta"] for c in r["candidates"].values()] for r in rows]
     counts = {
         "AgentRx root among B's flagged steps": sum(
             str(r["root"]) in r["candidates"] for r in rows
         ),
         "B's pick (earliest flagged) is the root": sum(r["b_pick"] == r["root"] for r in rows),
         "largest executed delta is the root": sum(r["executed_pick"] == r["root"] for r in rows),
-        "some flagged step has delta > 0": sum(
-            any(c["delta"] > 0 for c in r["candidates"].values()) for r in rows
-        ),
+        "some flagged step has delta > 0": sum(max(d) > 0 for d in deltas),
+        "every delta = 0": sum(all(x == 0 for x in d) for d in deltas),
+        "largest delta shared by 2+ flagged steps": sum(d.count(max(d)) > 1 for d in deltas),
     }
     print(f"\n| over {len(rows)} tau failures | runs |\n|---|---|")
     for name, count in counts.items():

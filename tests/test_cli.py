@@ -130,3 +130,5 @@ def test_tau_cf_picks_the_flagged_step_with_the_largest_executed_delta(
     assert "| AgentRx root among B's flagged steps | 1 |" in out
     assert "| B's pick (earliest flagged) is the root | 0 |" in out
     assert "| largest executed delta is the root | 1 |" in out
+    assert "| every delta = 0 | 0 |" in out
+    assert "| largest delta shared by 2+ flagged steps | 0 |" in out

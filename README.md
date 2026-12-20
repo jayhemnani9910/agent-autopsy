@@ -96,6 +96,10 @@ Same 44 Magentic runs, same predictions, scored against each benchmark's label:
   causes.
 - All at once is also limited by context: 27 dev and 13 test traces do not fit 32k tokens.
   Leaving those out does not change the ranking.
+- Executed counterfactual (tau-bench failures, qwen redoing each flagged step 3 times): the step
+  whose redo helps most is the root cause in 1 of 29 runs, the same as `autopsy_b`. qwen rarely
+  recovers a failed run (15% of redos succeed), so every flagged step scores 0 in 17 runs; a
+  stronger model is needed for this to tell steps apart.
 
 ## Replay
 
