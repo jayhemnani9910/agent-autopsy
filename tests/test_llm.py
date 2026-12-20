@@ -222,3 +222,13 @@ def test_empty_reply_is_not_cached(tmp_path):
     assert llm(MSG) == ""
     assert llm(MSG) == "ok"
     assert llm(MSG) == "ok" and len(fake.calls) == 2
+
+
+def test_budget_precheck_prices_thinking_tokens():
+    # $1 per 1M output tokens: 1,000 + 999,000 thinking headroom is a $1 worst case.
+    cfg = ModelConfig(price_in=0.0, price_out=1.0, thinking_headroom=999_000)
+    with pytest.raises(BudgetExceeded):
+        LLM(FakeLLM(["a"]), cfg=cfg, budget_cap_usd=0.5)(MSG, max_tokens=1000)
+    LLM(FakeLLM(["a"]), cfg=ModelConfig(price_in=0.0, price_out=1.0), budget_cap_usd=0.5)(
+        MSG, max_tokens=1000
+    )

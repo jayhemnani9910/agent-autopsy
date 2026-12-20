@@ -170,8 +170,10 @@ class LLM:
     def _check_budget(self, messages: list[dict], max_tokens: int) -> None:
         if self.cfg.free or self.cap is None:
             return
-        # Worst case: ~3 chars per input token and the full output allowance.
-        est = self._cost(sum(len(m["content"]) for m in messages) / 3, max_tokens)
+        # Worst case: ~3 chars per input token and the full output allowance, which on Gemini
+        # includes the thinking tokens the backend adds on top of max_tokens.
+        out = max_tokens + (self.cfg.thinking_budget or 0) + (self.cfg.thinking_headroom or 0)
+        est = self._cost(sum(len(m["content"]) for m in messages) / 3, out)
         if self.spent + est > self.cap:
             raise BudgetExceeded(
                 f"spent ${self.spent:.4f} + est ${est:.4f} would pass the ${self.cap:.2f} cap"
