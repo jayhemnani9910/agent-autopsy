@@ -42,3 +42,9 @@ def same_run(a: Trace, b: Trace) -> bool:
     """True when most long steps of the shorter trace also appear in the other."""
     sa, sb = _signature(a), _signature(b)
     return bool(sa and sb) and len(sa & sb) >= 0.9 * min(len(sa), len(sb))
+
+
+def mpbench_mast_ids(data_dir: Path) -> list[str]:
+    """MP-Bench manual runs that come from MAST logs, not from Who&When: runs that no dev or
+    test set holds, so they were never used for tuning."""
+    return [t.id for t in load("mpbench-manual", data_dir) if "/MAST/" in t.meta["log_source"]]

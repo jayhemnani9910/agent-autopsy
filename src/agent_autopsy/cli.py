@@ -26,7 +26,7 @@ from agent_autopsy.methods import (
 )
 from agent_autopsy.methods.autopsy import autopsy
 from agent_autopsy.schema import Trace
-from agent_autopsy.splits import DEV_SETS, TEST_SETS, WHOWHEN_HC_IN_AGENTRX
+from agent_autopsy.splits import DEV_SETS, TEST_SETS, WHOWHEN_HC_IN_AGENTRX, mpbench_mast_ids
 from agent_autopsy.stats import dataset_stats
 
 
@@ -152,6 +152,8 @@ REPORT_METHODS = {
 def cmd_report(args) -> None:
     if args.split == "test":
         datasets = {name: None for name in TEST_SETS}
+    elif args.split == "mpbench":
+        datasets = {"mpbench-manual": ",".join(mpbench_mast_ids(args.data_dir))}
     else:
         hc = [t.id for t in load("whowhen-hc", args.data_dir) if t.id not in WHOWHEN_HC_IN_AGENTRX]
         datasets = {name: None for name in DEV_SETS} | {"whowhen-hc": ",".join(hc)}
@@ -260,7 +262,7 @@ def main(argv: list[str] | None = None) -> None:
     p.set_defaults(func=cmd_eval)
 
     p = sub.add_parser("report", help="rebuild the result tables from finished runs")
-    p.add_argument("--split", choices=["dev", "test"], required=True)
+    p.add_argument("--split", choices=["dev", "test", "mpbench"], required=True)
     p.add_argument("--model", required=True, help="provider:model the LLM methods ran with")
     p.add_argument("--no-ground-truth", action="store_true")
     p.add_argument("--n-boot", type=int, default=2000, help="resamples per method CI")

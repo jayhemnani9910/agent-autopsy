@@ -39,3 +39,7 @@ def test_dev_and_test_share_no_runs_on_real_data():
     found = {h.id for h in hc if any(same_run(h, r) for r in rx)}
     assert found == WHOWHEN_HC_IN_AGENTRX and len(rx) == 44
     assert set(DEV_SETS).isdisjoint(TEST_SETS)
+
+
+def test_mpbench_mast_ids_keep_only_runs_from_mast_logs():
+    assert splits.mpbench_mast_ids(FIX) == ["80"]  # 113 re-annotates a Who&When run

@@ -64,6 +64,8 @@ Rebuild the result tables from finished runs:
 uv run autopsy report --split test --model ollama:qwen3.5:9b --no-ground-truth
 ```
 
+`--split` is `dev`, `test` or `mpbench`.
+
 ## Results
 
 Dev (257 traces: Who&When minus the runs AgentRx relabels, and TRAIL-GAIA) was used to pick
@@ -86,14 +88,26 @@ Same 44 Magentic runs, same predictions, scored against each benchmark's label:
 | all at once | .045 | .114 | .023 |
 | autopsy_b | .068 | .250 | .114 |
 
+MP-Bench, the 112 runs taken from MAST logs (Magentic-One, none of them in dev or test, never
+used for tuning). MP-Bench has no root-cause label; here "root" is the earliest step that at
+least 2 of its 3 annotators marked as failing (our reading), and any-failure is any such step.
+
+| | root [95% CI] | any-failure |
+|---|---|---|
+| random | .034 [.000, .076] | .239 |
+| last agent | .045 [.011, .092] | .864 |
+| all at once | .045 [.011, .093] | .080 |
+| autopsy_b | .159 [.082, .239] | .375 |
+
 - Methods often name a symptom, not the cause. Blaming the last agent finds a labelled
-  failure in 55% of Magentic runs but the root cause in only 20%.
+  failure in 55% of AgentRx Magentic runs but the root cause in only 20%; on MP-Bench, a
+  marked failure in 86% but the earliest in under 5%.
 - The benchmarks disagree. On the 44 runs both label, Who&When and AgentRx name the same step
   in 16 and the same agent in 27; MP-Bench's annotators include neither step in 20 of 43.
   Which label set is used changes how methods rank.
-- `autopsy_b` beats every baseline on dev (paired difference vs random +.091 [+.028, +.153])
-  but not on test. Tuned on Who&When-style labels, it does not carry over to AgentRx's root
-  causes.
+- `autopsy_b` finds the first visible mistake. It beats every baseline where that is what is
+  labelled: on dev (paired difference vs random +.091 [+.028, +.153]) and on the unseen
+  MP-Bench runs (+.125 [+.036, +.215]). It does not beat them on AgentRx's root-cause labels.
 - All at once is also limited by context: 27 dev and 13 test traces do not fit 32k tokens.
   Leaving those out does not change the ranking.
 - Executed counterfactual (tau-bench failures, qwen redoing each flagged step 3 times): the step

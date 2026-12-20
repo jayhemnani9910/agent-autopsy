@@ -147,3 +147,30 @@ def test_report_cli_reads_the_run_ids_eval_writes(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "## Methods (n = 2)" in out and "| B | 1.000" in out
     assert "## Label disagreement" in out
+
+
+def test_report_cli_mpbench_split_reads_the_mast_runs(tmp_path, capsys):
+    for method in ("random", "last_agent"):
+        main(["--data-dir", str(FIX), "eval", "--dataset", "mpbench-manual", "--ids", "80",
+              "--method", method, "--out", str(tmp_path)])  # fmt: skip
+    for method in ("autopsy_b", "all_at_once"):
+        run_id = report_run_id("mpbench-manual", method, "80")
+        run(tmp_path, run_id, [pred("80", "x", 2)])
+    capsys.readouterr()
+    main(["--data-dir", str(FIX), "report", "--split", "mpbench", "--model", "ollama:qwen3.5:9b",
+          "--n-boot", "50", "--out", str(tmp_path)])  # fmt: skip
+    out = capsys.readouterr().out
+    assert "## Methods (n = 1)" in out and "| B | 1.000" in out
+    assert "Label disagreement" not in out
+
+
+def report_run_id(dataset, method, ids):
+    import argparse
+
+    from agent_autopsy.cli import _run_id
+
+    ns = argparse.Namespace(
+        method=method, model="ollama:qwen3.5:9b", no_ground_truth=False, strict_parse=False,
+        ids=ids, limit=None,
+    )  # fmt: skip
+    return _run_id(dataset, ns)
