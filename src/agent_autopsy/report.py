@@ -215,6 +215,55 @@ def disagreement_table(rx: list[Trace], hc: list[Trace], mp: dict[str, Trace]) -
     return "\n".join(rows)
 
 
+def _agree(pairs: list[tuple[int | None, int | None]]) -> str:
+    """`| n | exact | ±1 |` over (step, target) pairs; a missing step counts as a miss."""
+    n = len(pairs)
+    exact = sum(a is not None and a == b for a, b in pairs)
+    near = sum(a is not None and abs(a - b) <= 1 for a, b in pairs)
+    return f"| {n} | {_f(exact / n if n else None)} | {_f(near / n if n else None)} |"
+
+
+def annotator_table(traces: list[Trace]) -> str:
+    """Human ceiling on MP-Bench: each annotator's earliest failing step against the other
+    annotators, and against the earliest step both others marked (the same kind of target
+    our root metric uses); plus how often annotators who agree a step failed disagree on why."""
+    marked = [t.meta["annotators"] for t in traces if "annotators" in t.meta]
+    if not marked:
+        return "(no per-annotator labels)"
+    names = sorted({a for m in marked for a in m})
+
+    def first(steps):
+        return min(steps) if steps else None
+
+    rows = ["| annotator pair | runs both marked | exact | ±1 |", "|---|---|---|---|"]
+    for i, a in enumerate(names):
+        for b in names[i + 1 :]:
+            pairs = [
+                (first(m[a]), first(m[b])) for m in marked if a in m and b in m and m[a] and m[b]
+            ]
+            rows.append(f"| {a} vs {b} " + _agree(pairs))
+    rows += ["", "| annotator vs the other two | runs | exact | ±1 |", "|---|---|---|---|"]
+    every = []
+    for a in names:
+        pairs = []
+        for m in marked:
+            others = [set(m[b]) for b in names if b != a and b in m]
+            both = set.intersection(*others) if others else set()
+            if a in m and both:
+                pairs.append((first(m[a]), min(both)))
+        every += pairs
+        rows.append(f"| {a} " + _agree(pairs))
+    rows.append("| all " + _agree(every))
+    labels = [lb for t in traces for lb in t.labels if lb.extra.get("categories")]
+    unclear = sum(lb.category is None for lb in labels)
+    rows += [
+        "",
+        f"Majority-failing steps whose annotators share no category: {unclear} of "
+        f"{len(labels)}; they are left out of category F1.",
+    ]
+    return "\n".join(rows)
+
+
 def build(out: Path, data_dir: Path, runs: Runs, ref: str, fits_of: str | None, n: int) -> str:
     traces, preds, errors = collect(out, data_dir, runs)
     preds["best constant step (in-sample)"] = best_constant(traces)
@@ -244,4 +293,6 @@ def build(out: Path, data_dir: Path, runs: Runs, ref: str, fits_of: str | None, 
             label_flip_table(traces, preds, hc),
         ]
         parts += ["", "## Label disagreement", "", disagreement_table(rx, hc, mp)]
+    if any("annotators" in t.meta for t in traces):
+        parts += ["", "## Annotator agreement (human ceiling)", "", annotator_table(traces)]
     return "\n".join(parts)

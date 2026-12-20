@@ -205,3 +205,21 @@ def test_report_dev_no_trail_split_needs_no_trail_runs(tmp_path):
         main(["--data-dir", str(FIX), "report", "--split", "dev-no-trail", "--model", "m",
               "--out", str(tmp_path)])  # fmt: skip
     assert str(e.value).endswith("/whowhen-hc-random/predictions.jsonl")  # not a TRAIL run
+
+
+def test_annotator_table_scores_each_annotator_against_the_other_two():
+    def trace(marks):
+        t = Trace("t", "mpbench-manual", "task", [Step(i, "a", "x") for i in range(9)], [])
+        t.meta["annotators"] = marks
+        return t
+
+    traces = [
+        trace({"1": [3, 5], "2": [3], "3": [4, 3]}),  # everyone's earliest is 3
+        trace({"1": [], "2": [6], "3": [7]}),  # 2 and 3 one step apart; no shared step
+        trace({"1": [], "2": [2], "3": [2]}),  # the other two agree on 2, 1 marked none
+    ]
+    out = report.annotator_table(traces)
+    assert "| 1 vs 2 | 1 | 1.000 | 1.000 |" in out
+    assert "| 2 vs 3 | 3 | 0.667 | 1.000 |" in out
+    assert "| 1 | 2 | 0.500 | 0.500 |" in out  # a miss when 1 marked nothing
+    assert "| all | 4 | 0.750 | 0.750 |" in out

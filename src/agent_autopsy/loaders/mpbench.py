@@ -8,7 +8,8 @@ build_annotated_from_log_source.py (yeonjun-in/MP-Bench@65cae1f).
 
 A step is labelled when a majority of annotators (2 of 3) marked it. There is no root-cause
 flag, so `Trace.primary` is the earliest such step. `meta["vote_ranking"]` holds upstream's
-ranking for nDCG: every step any annotator marked, by votes, then by step.
+ranking for nDCG: every step any annotator marked, by votes, then by step;
+`meta["annotators"]` the steps each annotator marked.
 """
 
 from __future__ import annotations
@@ -30,8 +31,10 @@ _WHOWHEN = re.compile(r"Who&When/(Hand-Crafted|Algorithm-Generated)/(\d+)\.json$
 def load_mpbench(root: Path, whowhen_root: Path, split: str) -> list[Trace]:
     root = Path(root)
     by_run: dict[str, list[dict]] = defaultdict(list)
+    names: dict[str, list[str]] = defaultdict(list)  # annotator directory of each file
     for p in sorted(root.glob(f"MP-Bench/*/{split}/*.json")):
         by_run[p.stem].append(json.loads(p.read_text()))
+        names[p.stem].append(p.parts[-3])
     whowhen: dict[str, dict[str, Trace]] = {}
     traces = []
     for run_id in sorted(by_run, key=int):
@@ -57,7 +60,18 @@ def load_mpbench(root: Path, whowhen_root: Path, split: str) -> list[Trace]:
                 steps=steps,
                 labels=_majority_labels(files, steps),
                 ground_truth=answer,
-                meta={"log_source": source, "vote_ranking": _vote_ranking(files)},
+                meta={
+                    "log_source": source,
+                    "vote_ranking": _vote_ranking(files),
+                    "annotators": {
+                        name: sorted(
+                            int(a["step"])
+                            for a in f["annotation"]
+                            if str(a.get("fail_annotation")) == "1"
+                        )
+                        for name, f in zip(names[run_id], files, strict=True)
+                    },
+                },
             )
         )
     return traces
