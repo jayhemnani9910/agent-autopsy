@@ -18,3 +18,7 @@ build/
 .vscode/
 .idea/
 .DS_Store
+
+# /audit outputs
+graphify-out/
+.audit/
