@@ -1,0 +1,18 @@
+"""Attribution methods. Each takes a Trace and returns a Prediction."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Prediction:
+    agent: str | None
+    step: int | None
+    reason: str = ""
+    categories: list[str] = field(default_factory=list)
+    raw: str = ""
+
+
+METHODS = ["random", "last_agent", "all_at_once", "step_by_step", "binary_search"]
+LLM_METHODS = {"all_at_once", "step_by_step", "binary_search"}

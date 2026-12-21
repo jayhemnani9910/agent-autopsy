@@ -1,0 +1,84 @@
+from agent_autopsy.llm import LLM, FakeLLM
+from agent_autopsy.methods.baselines import last_agent, random_guess
+from agent_autopsy.methods.whowhen import (
+    all_at_once,
+    binary_search,
+    parse_all_at_once,
+    step_by_step,
+)
+from agent_autopsy.schema import Label, Step, Trace
+
+
+def make_trace(n=8):
+    steps = [
+        Step(i, ["Planner", "Coder"][i % 2], f"msg {i}", ["Planner", "Coder"][i % 2])
+        for i in range(n)
+    ]
+    return Trace(
+        id="x",
+        source="test",
+        task="Add 2+2",
+        steps=steps,
+        labels=[Label("Coder", 5)],
+        ground_truth="4",
+    )
+
+
+def test_random_is_seeded_and_in_range():
+    t = make_trace()
+    a = random_guess(t, seed=1, categories=["p", "q"])
+    b = random_guess(t, seed=1, categories=["p", "q"])
+    assert (a.agent, a.step, a.categories) == (b.agent, b.step, b.categories)
+    assert a.agent in t.agents and 0 <= a.step < 8 and a.categories[0] in {"p", "q"}
+
+
+def test_last_agent():
+    p = last_agent(make_trace())
+    assert (p.agent, p.step) == ("Coder", 7)
+
+
+def test_parse_all_at_once_upstream_format():
+    text = "Agent Name: WebSurfer\n Step Number: 12\n Reason for Mistake: clicked ads"
+    p = parse_all_at_once(text)
+    assert (p.agent, p.step, p.reason) == ("WebSurfer", 12, "clicked ads")
+    assert parse_all_at_once("no idea").step is None
+
+
+def test_all_at_once_prompt_and_ground_truth_toggle():
+    fake = FakeLLM(["Agent Name: Coder\nStep Number: 5\nReason for Mistake: wrong sum"])
+    p = all_at_once(make_trace(), LLM(fake))
+    assert (p.agent, p.step) == ("Coder", 5)
+    prompt = fake.calls[0][1]["content"]
+    assert "The problem is:  Add 2+2" in prompt
+    assert "The Answer for the problem is: 4" in prompt
+    assert "Coder: msg 5" in prompt
+    all_at_once(make_trace(), LLM(fake), with_ground_truth=False)
+    assert "The Answer for the problem is" not in fake.calls[1][1]["content"]
+
+
+def test_step_by_step_stops_at_first_yes():
+    fake = FakeLLM(["1. No.\n2. Reason: fine"] * 3 + ["1. Yes.\n2. Reason: bad sum"])
+    p = step_by_step(make_trace(), LLM(fake))
+    assert (p.agent, p.step, p.reason) == ("Coder", 3, "bad sum")
+    assert len(fake.calls) == 4
+    assert "Step 3 - Coder: msg 3" in fake.calls[3][1]["content"]
+
+
+def test_step_by_step_no_error_found():
+    p = step_by_step(make_trace(), LLM(FakeLLM(["1. No."])))
+    assert p.step is None and p.agent is None
+
+
+def test_binary_search_follows_halves():
+    # 0..7 -> lower (4..7) -> upper (4..5) -> lower (5)
+    fake = FakeLLM(["lower half", "upper half", "lower half"])
+    p = binary_search(make_trace(), LLM(fake))
+    assert (p.agent, p.step) == ("Coder", 5)
+    assert len(fake.calls) == 3
+    assert "from step 0 to step 7" in fake.calls[0][1]["content"]
+    assert "upper half (from step 4 to step 5)" in fake.calls[1][1]["content"]
+
+
+def test_binary_search_ambiguous_is_seeded():
+    runs = [binary_search(make_trace(), LLM(FakeLLM(["maybe"])), seed=3).step for _ in range(2)]
+    assert runs[0] == runs[1] and 0 <= runs[0] < 8

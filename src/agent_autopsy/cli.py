@@ -1,0 +1,160 @@
+"""Command line: `autopsy stats` and `autopsy eval`."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import time
+from dataclasses import asdict
+from pathlib import Path
+
+from agent_autopsy import eval as metrics
+from agent_autopsy.backends import get_backend
+from agent_autopsy.config import load_config, load_dotenv
+from agent_autopsy.llm import LLM, BudgetExceeded, ContextTooLong, QuotaExhausted, summarize_ledger
+from agent_autopsy.loaders import DATASETS, load
+from agent_autopsy.methods import LLM_METHODS, METHODS, Prediction, baselines, whowhen
+from agent_autopsy.schema import Trace
+from agent_autopsy.stats import dataset_stats
+
+
+def _fmt(v) -> str:
+    if v is None:
+        return "-"
+    if isinstance(v, float):
+        return f"{v:.3f}"
+    return str(v)
+
+
+def _table(rows: list[dict]) -> str:
+    cols = list(dict.fromkeys(c for r in rows for c in r))
+    lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+    lines += ["| " + " | ".join(_fmt(r.get(c)) for c in cols) + " |" for r in rows]
+    return "\n".join(lines)
+
+
+def _predict(method: str, trace: Trace, llm: LLM | None, vocab: list[str], args) -> Prediction:
+    if method == "random":
+        return baselines.random_guess(trace, seed=args.seed, categories=vocab)
+    if method == "last_agent":
+        return baselines.last_agent(trace)
+    assert llm is not None
+    gt = not args.no_ground_truth
+    if method == "all_at_once":
+        return whowhen.all_at_once(trace, llm, with_ground_truth=gt)
+    if method == "step_by_step":
+        return whowhen.step_by_step(trace, llm, with_ground_truth=gt)
+    return whowhen.binary_search(trace, llm, with_ground_truth=gt, seed=args.seed)
+
+
+def cmd_stats(args) -> None:
+    names = args.dataset or list(DATASETS)
+    rows = [{"dataset": n, **dataset_stats(load(n, args.data_dir))} for n in names]
+    print(_table(rows))
+
+
+def _run_id(name: str, args) -> str:
+    run_id = f"{name}-{args.method}"
+    if args.method in LLM_METHODS:
+        run_id += "-" + re.sub(r"[^A-Za-z0-9.]+", "_", args.model)
+        if args.no_ground_truth:
+            run_id += "-nogt"
+    if args.ids:
+        run_id += "-ids" + hashlib.sha256(args.ids.encode()).hexdigest()[:8]
+    if args.limit is not None:
+        run_id += f"-limit{args.limit}"
+    return run_id
+
+
+def _write_predictions(path: Path, traces: list[Trace], preds: list[Prediction]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as f:
+        for t, p in zip(traces, preds, strict=False):
+            f.write(json.dumps({"trace_id": t.id, **asdict(p)}) + "\n")
+
+
+def cmd_eval(args) -> None:
+    config = load_config(args.config)
+    load_dotenv()
+    names = args.dataset or list(DATASETS)
+    ledger = args.out / "ledger.jsonl"
+    rows = []
+    for name in names:
+        traces = load(name, args.data_dir)
+        if args.ids:
+            wanted = set(args.ids.split(","))
+            traces = [t for t in traces if t.id in wanted]
+        traces = traces[: args.limit]
+        vocab = metrics.category_vocab(traces)
+        run_id = _run_id(name, args)
+        run_dir = args.out / run_id
+        llm = None
+        if args.method in LLM_METHODS:
+            cfg = config.model(args.model)
+            llm = LLM(
+                get_backend(args.model, cfg),
+                ledger=ledger,
+                cache_dir=args.out / "cache",
+                cfg=cfg,
+                budget_cap_usd=config.budget_cap_usd,
+            )
+        started = time.time()
+        preds: list[Prediction] = []
+        errors = 0
+        for t in traces:
+            if llm is not None:
+                llm.tag = f"{run_id}/{t.id}"
+            try:
+                preds.append(_predict(args.method, t, llm, vocab, args))
+            except ContextTooLong as e:
+                preds.append(Prediction(agent=None, step=None, raw=f"error: {e}"))
+                errors += 1
+            except (QuotaExhausted, BudgetExceeded) as e:
+                _write_predictions(run_dir / "predictions.partial.jsonl", traces, preds)
+                print(f"stopped {run_id} after {len(preds)}/{len(traces)} traces: {e}")
+                print("re-run the same command to resume; finished calls come from the cache")
+                raise SystemExit(2) from e
+        _write_predictions(run_dir / "predictions.jsonl", traces, preds)
+        (run_dir / "predictions.partial.jsonl").unlink(missing_ok=True)
+        result = {**metrics.evaluate(traces, preds), "n_errors": errors}
+        if llm is not None:
+            usage = summarize_ledger(ledger, tag_prefix=f"{run_id}/", since=started)
+            result.update({f"llm_{k}": v for k, v in usage.items()})
+        (run_dir / "metrics.json").write_text(json.dumps(result, indent=2))
+        rows.append({"dataset": name, "method": args.method, **result})
+    print(_table(rows))
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="autopsy")
+    parser.add_argument("--data-dir", type=Path, default=Path("data"))
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("stats", help="summarize datasets")
+    p.add_argument("--dataset", action="append", choices=list(DATASETS))
+    p.set_defaults(func=cmd_stats)
+
+    p = sub.add_parser("eval", help="run a method on datasets and score it")
+    p.add_argument(
+        "--dataset", action="append", choices=list(DATASETS), help="repeatable; default: all"
+    )
+    p.add_argument("--method", required=True, choices=METHODS)
+    p.add_argument("--model", default="fake", help="provider:model for LLM methods")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--limit", type=int, default=None)
+    p.add_argument("--ids", help="comma-separated trace ids to run, default: all")
+    p.add_argument(
+        "--no-ground-truth", action="store_true", help="hide the task's correct answer from the LLM"
+    )
+    p.add_argument("--out", type=Path, default=Path("runs"))
+    p.add_argument("--config", type=Path, default=Path("models.toml"))
+    p.set_defaults(func=cmd_eval)
+
+    args = parser.parse_args(argv)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

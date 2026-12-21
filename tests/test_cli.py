@@ -1,0 +1,107 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from agent_autopsy.cli import main
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+def test_stats(capsys):
+    main(["--data-dir", str(FIX), "stats", "--dataset", "whowhen-hc", "--dataset", "mast"])
+    out = capsys.readouterr().out
+    assert "| whowhen-hc | 1 |" in out and "| mast | 3 |" in out
+
+
+def test_eval_writes_predictions_and_metrics(tmp_path, capsys):
+    main(
+        [
+            "--data-dir",
+            str(FIX),
+            "eval",
+            "--dataset",
+            "agentrx-magentic",
+            "--method",
+            "last_agent",
+            "--out",
+            str(tmp_path),
+        ]
+    )
+    run = tmp_path / "agentrx-magentic-last_agent"
+    pred = json.loads((run / "predictions.jsonl").read_text())
+    assert pred["trace_id"] == "5f982798-16b9-4051-ab57-cfc7ebdb2a91"
+    metrics = json.loads((run / "metrics.json").read_text())
+    assert metrics["n_traces"] == 1
+    assert "agentrx-magentic" in capsys.readouterr().out
+
+
+def run_fake(tmp_path, *extra):
+    main(
+        [
+            "--data-dir",
+            str(FIX),
+            "eval",
+            "--dataset",
+            "whowhen-ag",
+            "--method",
+            "binary_search",
+            "--model",
+            "fake",
+            "--out",
+            str(tmp_path),
+            *extra,
+        ]
+    )
+    return [json.loads(x) for x in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+
+
+def test_eval_llm_method_with_fake_backend_logs_calls(tmp_path):
+    rows = run_fake(tmp_path)
+    assert len(rows) == 3  # 8 steps -> 3 halvings
+    assert {r["tag"] for r in rows} == {"whowhen-ag-binary_search-fake/3"}
+    metrics = json.loads((tmp_path / "whowhen-ag-binary_search-fake" / "metrics.json").read_text())
+    assert metrics["llm_calls"] == 3 and metrics["n_errors"] == 0
+
+
+def test_rerun_resumes_from_cache(tmp_path):
+    run_fake(tmp_path)
+    rows = run_fake(tmp_path)
+    assert [r["cached"] for r in rows] == [False] * 3 + [True] * 3
+
+
+def test_no_ground_truth_gets_its_own_run(tmp_path):
+    run_fake(tmp_path, "--no-ground-truth")
+    assert (tmp_path / "whowhen-ag-binary_search-fake-nogt" / "metrics.json").exists()
+
+
+def test_quota_stop_exits_2_and_keeps_partial(tmp_path):
+    cfg = tmp_path / "models.toml"
+    cfg.write_text("[budget]\ncap_usd = 1.0\n[models.fake]\nfree = true\nrpd = 1\n")
+    with pytest.raises(SystemExit) as e:
+        run_fake(tmp_path, "--config", str(cfg))
+    assert e.value.code == 2
+    run = tmp_path / "whowhen-ag-binary_search-fake"
+    assert (run / "predictions.partial.jsonl").exists()
+    assert not (run / "metrics.json").exists()
+
+
+def test_ids_filter(tmp_path):
+    main(
+        [
+            "--data-dir",
+            str(FIX),
+            "eval",
+            "--dataset",
+            "mast",
+            "--method",
+            "last_agent",
+            "--ids",
+            "ChatDev-ProgramDev-3-1",
+            "--out",
+            str(tmp_path),
+        ]
+    )
+    (run,) = tmp_path.glob("mast-last_agent-ids*")  # a subset never overwrites a full run
+    lines = (run / "predictions.jsonl").read_text().splitlines()
+    assert [json.loads(x)["trace_id"] for x in lines] == ["ChatDev-ProgramDev-3-1"]
