@@ -15,7 +15,7 @@ import re
 
 from agent_autopsy.llm import LLM
 from agent_autopsy.methods import Prediction
-from agent_autopsy.schema import Step, Trace
+from agent_autopsy.schema import Step, Trace, norm_agent
 
 MAX_TOKENS = 1024
 
@@ -31,7 +31,11 @@ def _answer_line(trace: Trace, with_ground_truth: bool) -> str:
 # --- All-at-Once ---
 
 
-def all_at_once(trace: Trace, llm: LLM, with_ground_truth: bool = True) -> Prediction:
+def all_at_once(
+    trace: Trace, llm: LLM, with_ground_truth: bool = True, strict: bool = False
+) -> Prediction:
+    if not trace.steps:
+        return Prediction(agent=None, step=None, raw="empty trace")
     chat_content = "\n".join(f"{_speaker(s)}: {s.content}" for s in trace.steps)
     prompt = (
         "You are an AI assistant tasked with analyzing a multi-agent conversation history when solving a real world problem. "
@@ -62,19 +66,49 @@ def all_at_once(trace: Trace, llm: LLM, with_ground_truth: bool = True) -> Predi
         },
         {"role": "user", "content": prompt},
     ]
-    return parse_all_at_once(llm(messages, MAX_TOKENS))
+    agents = [] if strict else trace.agents
+    return parse_all_at_once(llm(messages, MAX_TOKENS), agents=agents, strict=strict)
 
 
-def parse_all_at_once(text: str) -> Prediction:
-    """Same regexes as upstream evaluate.py."""
+def parse_all_at_once(text: str, agents: list[str] = (), strict: bool = False) -> Prediction:
+    """Same regexes as upstream evaluate.py; if one misses, a lenient fallback.
+
+    `strict` keeps upstream's regexes only, for rows set beside the paper's numbers.
+
+    Small models often drop the exact labels ("Agent X / Step 1", bare names, markdown). The
+    fallback strips markdown, takes the first mention of a known agent, and the first number
+    after "step" (or a number alone on one of the first lines). Upstream-format answers parse
+    exactly as before.
+    """
     agent = re.search(r"Agent Name:\s*([\w_]+)", text, re.IGNORECASE)
     step = re.search(r"Step Number:\s*(\d+)", text, re.IGNORECASE)
     reason = re.search(r"Reason for Mistake:\s*(.*)", text, re.IGNORECASE | re.DOTALL)
+    agent_name = agent.group(1) if agent else None
+    if agent and agents and not strict:
+        # The whole labelled name, if it is a known agent: "Web Surfer" is WebSurfer, not Web.
+        line = re.search(r"Agent Name:\s*(.*)", text, re.IGNORECASE).group(1)
+        whole = [a for a in agents if norm_agent(a) == norm_agent(re.sub(r"[*`]", "", line))]
+        agent_name = whole[0] if whole else agent_name
+    step_no = int(step.group(1)) if step else None
+    head = re.sub(r"[*`#]", "", text)[:600]
+    if agent_name is None and agents and not strict:
+        hits = [
+            (m.start(), a)
+            for a in agents
+            if (m := re.search(rf"(?<!\w){re.escape(a)}(?!\w)", head))
+        ]
+        agent_name = min(hits)[1] if hits else None
+    if step_no is None and not strict:
+        m = re.search(r"\bstep(?: number)?\s*[:#]?\s*(\d+)", head, re.IGNORECASE) or re.search(
+            r"^\W*[\w ]*?:?\s*(\d+)\s*$", "\n".join(head.splitlines()[:3]), re.MULTILINE
+        )
+        step_no = int(m.group(1)) if m else None
     return Prediction(
-        agent=agent.group(1) if agent else None,
-        step=int(step.group(1)) if step else None,
+        agent=agent_name,
+        step=step_no,
         reason=reason.group(1).strip() if reason else "",
         raw=text,
+        parsed=step_no is not None,
     )
 
 
@@ -85,6 +119,7 @@ def step_by_step(trace: Trace, llm: LLM, with_ground_truth: bool = True) -> Pred
     """Ask about each step in turn; blame the first one judged an error. None if none is."""
     history = ""
     raw = []
+    parsed = True  # every answer started "1. Yes" or "1. No"
     for s in trace.steps:
         history += f"Step {s.index} - {_speaker(s)}: {s.content}\n"
         prompt = (
@@ -103,14 +138,16 @@ def step_by_step(trace: Trace, llm: LLM, with_ground_truth: bool = True) -> Pred
         ]
         answer = llm(messages, MAX_TOKENS).strip()
         raw.append(answer)
+        parsed = parsed and answer.lower().startswith(("1. yes", "1. no"))
         if answer.lower().startswith("1. yes"):
             return Prediction(
                 agent=s.agent,
                 step=s.index,
                 reason=answer.split("Reason:", 1)[-1].strip(),
                 raw="\n---\n".join(raw),
+                parsed=parsed,
             )
-    return Prediction(agent=None, step=None, raw="\n---\n".join(raw))
+    return Prediction(agent=None, step=None, raw="\n---\n".join(raw), parsed=parsed)
 
 
 # --- Binary Search ---
@@ -140,6 +177,7 @@ def binary_search(
     answer_line = _answer_line(trace, with_ground_truth)
     start, end = 0, len(trace.steps) - 1
     raw = []
+    parsed = True  # every answer named a half
     while start < end:
         segment = trace.steps[start : end + 1]
         chat_content = "\n".join(f"{_speaker(s)}: {s.content}" for s in segment)
@@ -167,9 +205,10 @@ def binary_search(
             upper = False
         else:
             upper = rng.randint(0, 1) == 0
+            parsed = False
         if upper:
             end = mid
         else:
             start = min(mid + 1, end)
     step = trace.steps[start]
-    return Prediction(agent=step.agent, step=step.index, raw="\n---\n".join(raw))
+    return Prediction(agent=step.agent, step=step.index, raw="\n---\n".join(raw), parsed=parsed)

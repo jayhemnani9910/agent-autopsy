@@ -16,6 +16,9 @@ from zoneinfo import ZoneInfo
 
 from agent_autopsy.config import ModelConfig
 
+# Settings that change what a model returns for the same prompt, so part of the cache key.
+GEN_FIELDS = ("num_ctx", "think", "thinking_budget", "thinking_level", "thinking_headroom")
+
 
 class QuotaExhausted(RuntimeError):
     """The model's daily request quota is used up. Re-run later; the cache keeps finished work."""
@@ -84,6 +87,7 @@ class LLM:
         cache_dir: Path | None = None,
         cfg: ModelConfig | None = None,
         budget_cap_usd: float | None = None,
+        spend_ledger: Path | None = None,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
     ):
@@ -108,8 +112,14 @@ class LLM:
                 f"{self.ledger} is missing but {self.cache_dir} has results, so past spend is "
                 f"unknown; restore the ledger, or create it empty to reset spend to $0"
             )
+        self._gen = {
+            f: getattr(self.cfg, f) for f in GEN_FIELDS if getattr(self.cfg, f) is not None
+        }
+        self._legacy_ok = self._check_legacy_settings()
         rows = read_ledger(self.ledger)
-        self.spent = sum(r["cost_usd"] or 0.0 for r in rows if not r.get("free"))
+        self.spend_ledger = Path(spend_ledger) if spend_ledger else None
+        paid = read_ledger(self.spend_ledger) if self.spend_ledger else rows
+        self.spent = sum(r["cost_usd"] or 0.0 for r in paid if not r.get("free"))
         now = clock()
         # (timestamp, input tokens) of real calls to this model in the last day
         self._recent = deque(
@@ -118,11 +128,29 @@ class LLM:
             if r["model"] == backend.model and not r["cached"] and now - r["ts"] < 86400
         )
 
+    def _check_legacy_settings(self) -> bool:
+        """Entries written before generation settings were part of the key have the old key.
+        They are trusted only under the settings this model had the first time this cache was
+        opened with the new key (recorded in legacy_settings.json), so changing a setting
+        later never reuses them."""
+        if not self.cache_dir:
+            return False
+        path = self.cache_dir / "legacy_settings.json"
+        seen = json.loads(path.read_text()) if path.exists() else {}
+        if self.backend.model not in seen:
+            seen[self.backend.model] = self._gen
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(seen, indent=1, sort_keys=True) + "\n")
+        return seen[self.backend.model] == self._gen
+
+    def _key(self, *parts) -> str:
+        return hashlib.sha256(json.dumps(list(parts), sort_keys=True).encode()).hexdigest()
+
     def __call__(self, messages: list[dict], max_tokens: int = 1024) -> str:
-        key = hashlib.sha256(
-            json.dumps([self.backend.model, messages, max_tokens], sort_keys=True).encode()
-        ).hexdigest()
+        key = self._key(self.backend.model, messages, max_tokens, self._gen)
         cached = self._cache_get(key)
+        if cached is None and self._legacy_ok:
+            cached = self._cache_get(self._key(self.backend.model, messages, max_tokens))
         if cached is not None:
             self._log(cached, 0.0, cached=True)
             return cached.text
@@ -131,7 +159,8 @@ class LLM:
         start = self._clock()
         result = self.backend.complete(messages, max_tokens)
         self._recent.append((start, result.input_tokens))
-        self._cache_put(key, result)
+        if result.text.strip():  # an empty reply is retried next time, not kept
+            self._cache_put(key, result)
         self._log(result, self._clock() - start, cached=False)
         return result.text
 
@@ -144,8 +173,10 @@ class LLM:
     def _check_budget(self, messages: list[dict], max_tokens: int) -> None:
         if self.cfg.free or self.cap is None:
             return
-        # Worst case: ~3 chars per input token and the full output allowance.
-        est = self._cost(sum(len(m["content"]) for m in messages) / 3, max_tokens)
+        # Worst case: ~3 chars per input token and the full output allowance, which on Gemini
+        # includes the thinking tokens the backend adds on top of max_tokens.
+        out = max_tokens + (self.cfg.thinking_budget or 0) + (self.cfg.thinking_headroom or 0)
+        est = self._cost(sum(len(m["content"]) for m in messages) / 3, out)
         if self.spent + est > self.cap:
             raise BudgetExceeded(
                 f"spent ${self.spent:.4f} + est ${est:.4f} would pass the ${self.cap:.2f} cap"
@@ -205,8 +236,6 @@ class LLM:
         cost = 0.0 if cached else self._cost(c.input_tokens, c.output_tokens)
         if not self.cfg.free:
             self.spent += cost
-        if not self.ledger:
-            return
         row = {
             "ts": self._clock(),
             "model": self.backend.model,
@@ -218,9 +247,12 @@ class LLM:
             "free": self.cfg.free,
             "cached": cached,
         }
-        self.ledger.parent.mkdir(parents=True, exist_ok=True)
-        with self.ledger.open("a") as f:
-            f.write(json.dumps(row) + "\n")
+        paid = not self.cfg.free and not cached
+        for path in (self.ledger, self.spend_ledger if paid else None):
+            if path:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("a") as f:
+                    f.write(json.dumps(row) + "\n")
 
 
 def summarize_ledger(path: Path, tag_prefix: str = "", since: float = 0.0) -> dict:

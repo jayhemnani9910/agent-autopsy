@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import email.utils
 import json
 import os
+import shutil
+import subprocess
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from pathlib import Path
 
 from agent_autopsy.config import ModelConfig
 from agent_autopsy.llm import Backend, Completion, ContextTooLong, FakeLLM, QuotaExhausted
@@ -42,13 +46,28 @@ def post_json(
             if (e.code != 429 and e.code < 500) or attempt == max_retries:
                 raise RuntimeError(f"HTTP {e.code} from {url}: {detail[:500]}") from e
             retry_after = e.headers.get("retry-after") if e.headers else None
-            delay = float(retry_after) if retry_after else min(2**attempt * 2, 120)
+            delay = _retry_delay(retry_after, min(2**attempt * 2, 120))
         except (urllib.error.URLError, TimeoutError) as e:
             if attempt == max_retries:
                 raise RuntimeError(f"cannot reach {url}: {e}") from e
             delay = min(2**attempt * 2, 120)
         sleep(delay)
     raise AssertionError("unreachable")
+
+
+def _retry_delay(retry_after: str | None, backoff: float) -> float:
+    """Seconds to wait: Retry-After as seconds or as an HTTP date, else the backoff."""
+    if not retry_after:
+        return backoff
+    try:
+        return float(retry_after)
+    except ValueError:
+        pass
+    try:
+        when = email.utils.parsedate_to_datetime(retry_after)
+    except (TypeError, ValueError):
+        return backoff
+    return max(0.0, when.timestamp() - time.time())
 
 
 def _split_system(messages: list[dict]) -> tuple[str, list[dict]]:
@@ -114,14 +133,40 @@ class AnthropicBackend:
     def __init__(self, model: str, cfg: ModelConfig, sleep: Sleep = time.sleep):
         self.model = f"anthropic:{model}"
         self._name, self._cfg, self._sleep = model, cfg, sleep
-        self._api_key = _key("ANTHROPIC_API_KEY")
+        self._api_key = os.environ.get("ANTHROPIC_API_KEY")
+        self._ant = None
+        if not self._api_key:
+            self._ant = shutil.which("ant") or str(Path.home() / ".local" / "bin" / "ant")
+            if not Path(self._ant).exists():
+                raise RuntimeError(
+                    "set ANTHROPIC_API_KEY, or install the ant CLI and run `ant auth login`"
+                )
+
+    def _auth(self) -> dict[str, str]:
+        """An API key if set, else a fresh short-lived token from the ant CLI sign-in. The token
+        is used for this one call only: never stored, logged or put in an error message."""
+        if self._api_key:
+            return {"x-api-key": self._api_key}
+        r = subprocess.run(
+            [self._ant, "auth", "print-credentials", "--access-token"],
+            capture_output=True,
+            text=True,
+        )
+        token = r.stdout.strip()
+        if r.returncode != 0 or not token:
+            raise RuntimeError(
+                f"ant auth print-credentials failed (exit {r.returncode}); run `ant auth login`"
+            )
+        return {"authorization": f"Bearer {token}"}
 
     def complete(self, messages: list[dict], max_tokens: int) -> Completion:
         system, rest = _split_system(messages)
         body: dict = {"model": self._name, "max_tokens": max_tokens, "messages": rest}
         if system:
             body["system"] = system
-        headers = {"x-api-key": self._api_key, "anthropic-version": "2023-06-01"}
+        if self._cfg.think is False:
+            body["thinking"] = {"type": "disabled"}
+        headers = {**self._auth(), "anthropic-version": "2023-06-01"}
         r = post_json(self.URL, body, headers, self._cfg.max_retries, sleep=self._sleep)
         text = "".join(b.get("text", "") for b in r.get("content", []) if b["type"] == "text")
         usage = r.get("usage", {})
@@ -163,7 +208,7 @@ def get_backend(spec: str, cfg: ModelConfig) -> Backend:
     """`spec` is "provider:model", e.g. "gemini:gemini-2.5-flash" or "ollama:qwen3:8b"."""
     provider, _, model = spec.partition(":")
     if provider == "fake":
-        return FakeLLM()
+        return FakeLLM(["fake reply"])
     backends = {"gemini": GeminiBackend, "anthropic": AnthropicBackend, "ollama": OllamaBackend}
     if provider not in backends or not model:
         raise ValueError(f"bad model spec {spec!r}; use one of {sorted(backends)}:<model>")

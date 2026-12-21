@@ -10,6 +10,7 @@ from agent_autopsy.llm import (
     ContextTooLong,
     FakeLLM,
     QuotaExhausted,
+    read_ledger,
     summarize_ledger,
 )
 
@@ -188,3 +189,66 @@ def test_paid_calls_refused_when_ledger_lost_but_cache_remains(tmp_path):
     # an explicit reset: create the ledger empty
     ledger.touch()
     assert LLM(FakeLLM(["a"]), ledger=ledger, cache_dir=cache, cfg=PAID).spent == 0.0
+
+
+def test_cache_key_includes_generation_settings(tmp_path):
+    cache = tmp_path / "c"
+    fake = FakeLLM(["a", "b", "c"])
+    assert LLM(fake, cache_dir=cache, cfg=ModelConfig(free=True, think=False))(MSG) == "a"
+    assert LLM(fake, cache_dir=cache, cfg=ModelConfig(free=True, think=False))(MSG) == "a"
+    assert LLM(fake, cache_dir=cache, cfg=ModelConfig(free=True, think=True))(MSG) == "b"
+    assert LLM(fake, cache_dir=cache, cfg=ModelConfig(free=True, num_ctx=8))(MSG) == "c"
+    assert len(fake.calls) == 3
+
+
+def test_old_cache_entries_hit_only_under_the_settings_first_seen(tmp_path):
+    import hashlib
+
+    cache = tmp_path / "c"
+    cache.mkdir()
+    old_key = hashlib.sha256(json.dumps(["fake", MSG, 1024], sort_keys=True).encode()).hexdigest()
+    (cache / f"{old_key}.json").write_text(
+        json.dumps({"text": "old", "input_tokens": 1, "output_tokens": 1})
+    )
+    same = ModelConfig(free=True, think=False)
+    assert LLM(FakeLLM(["new"]), cache_dir=cache, cfg=same)(MSG) == "old"
+    assert LLM(FakeLLM(["new"]), cache_dir=cache, cfg=same)(MSG) == "old"
+    changed = ModelConfig(free=True, think=True)
+    assert LLM(FakeLLM(["new"]), cache_dir=cache, cfg=changed)(MSG) == "new"
+
+
+def test_empty_reply_is_not_cached(tmp_path):
+    fake = FakeLLM(["", "ok"])
+    llm = LLM(fake, cache_dir=tmp_path / "c")
+    assert llm(MSG) == ""
+    assert llm(MSG) == "ok"
+    assert llm(MSG) == "ok" and len(fake.calls) == 2
+
+
+def test_budget_precheck_prices_thinking_tokens():
+    # $1 per 1M output tokens: 1,000 + 999,000 thinking headroom is a $1 worst case.
+    cfg = ModelConfig(price_in=0.0, price_out=1.0, thinking_headroom=999_000)
+    with pytest.raises(BudgetExceeded):
+        LLM(FakeLLM(["a"]), cfg=cfg, budget_cap_usd=0.5)(MSG, max_tokens=1000)
+    LLM(FakeLLM(["a"]), cfg=ModelConfig(price_in=0.0, price_out=1.0), budget_cap_usd=0.5)(
+        MSG, max_tokens=1000
+    )
+
+
+def test_spend_ledger_carries_the_cap_across_out_dirs(tmp_path):
+    spend = tmp_path / "spend.jsonl"
+    first = LLM(
+        FakeLLM(["a b"]), ledger=tmp_path / "run1" / "l.jsonl", cfg=PAID, spend_ledger=spend
+    )
+    first(MSG)
+    second = LLM(FakeLLM(["x"]), ledger=tmp_path / "run2" / "l.jsonl", cfg=PAID, spend_ledger=spend)
+    assert second.spent == pytest.approx(first.spent) and second.spent > 0
+    free = LLM(FakeLLM(["x"]), cfg=ModelConfig(free=True), spend_ledger=spend)
+    free(MSG)
+    assert len(read_ledger(spend)) == 1  # free calls never count toward the cap
+
+
+def test_spend_ledger_is_only_written_by_paid_calls(tmp_path):
+    spend = tmp_path / "spend.jsonl"
+    LLM(FakeLLM(["x"]), cfg=ModelConfig(free=True), spend_ledger=spend)(MSG)
+    assert not spend.exists()

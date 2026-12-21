@@ -18,7 +18,7 @@ class ModelConfig:
     rpd_reset_tz: str | None = None  # day starts at midnight here; unset = rolling 24h
     tpm: int | None = None  # input tokens per minute
     num_ctx: int | None = None  # ollama context window
-    think: bool | None = None  # ollama: let thinking models think
+    think: bool | None = None  # ollama, anthropic: let thinking models think
     thinking_budget: int | None = None  # gemini: thinking tokens, added to the output limit
     thinking_level: str | None = None  # gemini 3: "minimal", "low", "high"
     thinking_headroom: int | None = None  # gemini: extra output tokens for thinking
@@ -29,6 +29,7 @@ class ModelConfig:
 class Config:
     budget_cap_usd: float
     models: dict[str, ModelConfig]
+    spend_ledger: Path | None = None  # paid calls from every run, so the cap is global
 
     def model(self, spec: str) -> ModelConfig:
         if spec in self.models:
@@ -48,7 +49,12 @@ def load_config(path: Path) -> Config:
         if unknown:
             raise ValueError(f"{spec}: unknown keys {sorted(unknown)}")
         models[spec] = ModelConfig(**raw)
-    return Config(budget_cap_usd=float(data["budget"]["cap_usd"]), models=models)
+    spend = data["budget"].get("spend_ledger")
+    return Config(
+        budget_cap_usd=float(data["budget"]["cap_usd"]),
+        models=models,
+        spend_ledger=Path(path).parent / spend if spend else None,
+    )
 
 
 def load_dotenv(path: Path = Path(".env")) -> None:

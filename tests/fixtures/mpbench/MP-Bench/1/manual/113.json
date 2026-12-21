@@ -1,0 +1,19 @@
+{
+ "log_source": "https://github.com/mingyin1/Agents_Failure_Attribution/tree/main/Who%26When/Hand-Crafted/1.json",
+ "annotation": [
+  {
+   "step": "12",
+   "fail_annotation": "1",
+   "fail_category": "Reasoning Error",
+   "fail_reason": "r12",
+   "ideal_action": ""
+  },
+  {
+   "step": "20",
+   "fail_annotation": "1",
+   "fail_category": "Reasoning Error",
+   "fail_reason": "r20",
+   "ideal_action": ""
+  }
+ ]
+}

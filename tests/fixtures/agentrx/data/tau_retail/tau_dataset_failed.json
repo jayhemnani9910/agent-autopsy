@@ -312,6 +312,96 @@
     "content": "Perfect, thanks so much for your help. That’s all for now! ###STOP###",
     "index": 32
    }
-  ]
+  ],
+  "info": {
+   "task": {
+    "user_id": "yusuf_rossi_9620",
+    "actions": [
+     {
+      "name": "find_user_id_by_name_zip",
+      "kwargs": {
+       "first_name": "Yusuf",
+       "last_name": "Rossi",
+       "zip": "19122"
+      }
+     },
+     {
+      "name": "get_product_details",
+      "kwargs": {
+       "product_id": "6086499569"
+      }
+     },
+     {
+      "name": "list_all_product_types",
+      "kwargs": {}
+     },
+     {
+      "name": "get_product_details",
+      "kwargs": {
+       "product_id": "9523456873"
+      }
+     },
+     {
+      "name": "get_user_details",
+      "kwargs": {
+       "user_id": "yusuf_rossi_9620"
+      }
+     },
+     {
+      "name": "get_order_details",
+      "kwargs": {
+       "order_id": "#W6247578"
+      }
+     },
+     {
+      "name": "get_order_details",
+      "kwargs": {
+       "order_id": "#W9711842"
+      }
+     },
+     {
+      "name": "get_order_details",
+      "kwargs": {
+       "order_id": "#W4776164"
+      }
+     },
+     {
+      "name": "get_order_details",
+      "kwargs": {
+       "order_id": "#W6679257"
+      }
+     },
+     {
+      "name": "get_order_details",
+      "kwargs": {
+       "order_id": "#W2378156"
+      }
+     },
+     {
+      "name": "get_product_details",
+      "kwargs": {
+       "product_id": "9523456873"
+      }
+     },
+     {
+      "name": "return_delivered_order_items",
+      "kwargs": {
+       "order_id": "#W2378156",
+       "item_ids": [
+        "4602305039",
+        "4202497723",
+        "9408160950"
+       ],
+       "payment_method_id": "credit_card_9513926"
+      }
+     }
+    ],
+    "instruction": "You are Yusuf Rossi in 19122. You want to know how many tshirt options are available in the online store right now. You want to also return the cleaner, headphone, and smart watch.",
+    "outputs": [
+     "10"
+    ]
+   }
+  },
+  "reward": 0.0
  }
 ]

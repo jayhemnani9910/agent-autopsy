@@ -1,0 +1,33 @@
+{
+ "log_source": "https://github.com/mingyin1/Agents_Failure_Attribution/tree/main/Who%26When/Algorithm-Generated/3.json",
+ "annotation": [
+  {
+   "step": "2",
+   "fail_annotation": "1",
+   "fail_category": "Reasoning Error",
+   "fail_reason": "r2",
+   "ideal_action": ""
+  },
+  {
+   "step": "4",
+   "fail_annotation": "1",
+   "fail_category": "Reasoning Error",
+   "fail_reason": "r4",
+   "ideal_action": ""
+  },
+  {
+   "step": "6",
+   "fail_annotation": "1",
+   "fail_category": "Reasoning Error",
+   "fail_reason": "r6",
+   "ideal_action": ""
+  },
+  {
+   "step": "7",
+   "fail_annotation": "1",
+   "fail_category": "Reasoning Error",
+   "fail_reason": "r7",
+   "ideal_action": ""
+  }
+ ]
+}

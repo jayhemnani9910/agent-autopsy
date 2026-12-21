@@ -3,6 +3,8 @@
 
 [budget]
 cap_usd = 50.0
+# Every paid call from every --out dir, relative to this file, so the cap holds across runs.
+spend_ledger = "runs/spend.jsonl"
 
 # Local models (free). Server started with OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0.
 [models."ollama:qwen3.5:9b"]
@@ -18,6 +20,13 @@ think = false
 [models."ollama:qwen3:8b"]
 free = true
 num_ctx = 16384
+think = false
+
+# Paid. Prices are for prompts up to 100K tokens (above that: $0.50/$2.50).
+# Thinking is on by default and counts toward max_tokens; off to match the local runs.
+[models."anthropic:claude-haiku-5-5"]
+price_in = 0.10
+price_out = 0.50
 think = false
 
 # Gemini free tier, one key. Limits are per project; RPD resets at midnight Pacific.

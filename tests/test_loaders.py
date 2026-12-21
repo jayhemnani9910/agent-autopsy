@@ -2,7 +2,9 @@ import json
 from pathlib import Path
 
 from agent_autopsy.loaders import load
+from agent_autopsy.loaders.mpbench import _majority_labels
 from agent_autopsy.loaders.trail import _read_lenient
+from agent_autopsy.schema import Step
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -72,3 +74,44 @@ def test_mast_codes_and_unknowns():
 def test_fixtures_are_small():
     assert sum(p.stat().st_size for p in FIX.rglob("*.json")) < 300_000
     json.loads((FIX / "mast" / "MAD_full_dataset.json").read_text())
+
+
+def test_mpbench_automatic_majority_labels_on_whowhen_steps():
+    (t,) = load("mpbench-auto", FIX)
+    assert t.id == "3" and t.steps == load("whowhen-ag", FIX)[0].steps
+    # votes: step 2 x2, 4 x3, 6 x3, 7 x1 -> majority is 2, 4, 6
+    assert [(lb.step, lb.extra["votes"]) for lb in t.labels] == [(2, 2), (4, 3), (6, 3)]
+    assert t.labels[1].agent == "Verification_Expert"
+    assert t.primary.step == 2  # no root-cause flag: earliest majority step
+    assert t.meta["vote_ranking"] == [4, 6, 2, 7]  # upstream nDCG order: votes, then step
+
+
+def test_mpbench_manual_reads_console_logs_and_whowhen_runs():
+    by_id = {t.id: t for t in load("mpbench-manual", FIX)}
+    log = by_id["80"]
+    assert [s.agent for s in log.steps] == [
+        "user",
+        "MagenticOneOrchestrator",
+        "WebSurfer",
+        "MagenticOneOrchestrator",
+        "Assistant",
+    ]  # blocks before the scenario marker are dropped
+    assert log.steps[1].content == "turn 1 text"
+    assert [lb.step for lb in log.labels] == [2, 4]
+    assert (log.task, log.ground_truth) == ("What is 2 + 2?", "4")
+    hc = by_id["113"]
+    assert hc.steps == load("whowhen-hc", FIX)[0].steps
+    assert [lb.step for lb in hc.labels] == [12, 20]
+
+
+def test_mpbench_category_needs_two_annotators_to_agree():
+    def mark(cat):
+        return {"annotation": [{"step": 0, "fail_annotation": "1", "fail_category": cat}]}
+
+    steps = [Step(0, "a", "x")]
+    (label,) = _majority_labels([mark(c) for c in ["Zeta", "Alpha", "Alpha"]], steps)
+    assert label.category == "Alpha"
+    (label,) = _majority_labels([mark(c) for c in ["Zeta", "Alpha", "Mid"]], steps)
+    assert label.category is None and label.extra["categories"] == ["Zeta", "Alpha", "Mid"]
+    (label,) = _majority_labels([mark(c) for c in ["", "", "Mid"]], steps)
+    assert label.category is None

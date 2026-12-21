@@ -1,5 +1,7 @@
 import json
+import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -22,8 +24,10 @@ class Server:
             def do_POST(self):
                 n = int(self.headers["content-length"])
                 outer.bodies.append(json.loads(self.rfile.read(n)))
-                status, body = outer.replies.pop(0)
+                status, body, *headers = outer.replies.pop(0)
                 self.send_response(status)
+                for k, v in (headers[0] if headers else {}).items():
+                    self.send_header(k, v)
                 self.end_headers()
                 self.wfile.write(json.dumps(body).encode())
 
@@ -58,6 +62,22 @@ def test_retries_429_and_5xx_with_backoff(server):
     assert post_json(s.url, {"a": 1}, {}, max_retries=3, sleep=slept.append) == {"ok": 1}
     assert slept == [2, 4]
     assert s.bodies == [{"a": 1}] * 3
+
+
+def test_retry_after_in_seconds_or_as_an_http_date(server):
+    from email.utils import formatdate
+
+    s = server(
+        [
+            (429, {}, {"Retry-After": "7"}),
+            (503, {}, {"Retry-After": formatdate(time.time() + 30, usegmt=True)}),
+            (503, {}, {"Retry-After": "soon"}),
+            (200, {"ok": 1}),
+        ]
+    )
+    slept = []
+    assert post_json(s.url, {}, {}, max_retries=3, sleep=slept.append) == {"ok": 1}
+    assert slept[0] == 7 and 25 < slept[1] <= 30 and slept[2] == 8  # 8: the backoff
 
 
 def test_gives_up_after_max_retries(server):
@@ -171,3 +191,66 @@ def test_gemini_thinking_level(monkeypatch):
         "maxOutputTokens": 100,
         "thinkingConfig": {"thinkingLevel": "minimal"},
     }
+
+
+def test_anthropic_think_false_disables_thinking(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    seen = {}
+
+    def fake_post(url, body, headers, *a, **kw):
+        seen.update(body=body)
+        return {"content": [{"type": "text", "text": "x"}], "usage": {}}
+
+    monkeypatch.setattr(backends, "post_json", fake_post)
+    cfg = ModelConfig(price_in=1, price_out=1, think=False)
+    AnthropicBackend("claude-x", cfg).complete(MSGS, 8)
+    assert seen["body"]["thinking"] == {"type": "disabled"}
+
+
+def test_anthropic_uses_ant_cli_token_when_no_key(monkeypatch, tmp_path):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    ant = tmp_path / "ant"
+    ant.touch()
+    monkeypatch.setattr(backends.shutil, "which", lambda _: str(ant))
+    calls, seen = [], []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=f"tok{len(calls)}\n", stderr="")
+
+    def fake_post(url, body, headers, *a, **kw):
+        seen.append(headers)
+        return {"content": [{"type": "text", "text": "x"}], "usage": {}}
+
+    monkeypatch.setattr(backends.subprocess, "run", fake_run)
+    monkeypatch.setattr(backends, "post_json", fake_post)
+    b = AnthropicBackend("claude-x", ModelConfig(price_in=1, price_out=1))
+    b.complete(MSGS, 8)
+    b.complete(MSGS, 8)
+    assert calls == [[str(ant), "auth", "print-credentials", "--access-token"]] * 2
+    assert [h["authorization"] for h in seen] == ["Bearer tok1", "Bearer tok2"]  # fresh per call
+    assert all("x-api-key" not in h for h in seen)
+
+
+def test_anthropic_ant_failure_does_not_leak_output(monkeypatch, tmp_path):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    ant = tmp_path / "ant"
+    ant.touch()
+    monkeypatch.setattr(backends.shutil, "which", lambda _: str(ant))
+    monkeypatch.setattr(
+        backends.subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout="secret", stderr="secret"),
+    )
+    b = AnthropicBackend("claude-x", ModelConfig(price_in=1, price_out=1))
+    with pytest.raises(RuntimeError, match="ant auth login") as e:
+        b.complete(MSGS, 8)
+    assert "secret" not in str(e.value)
+
+
+def test_anthropic_without_key_or_ant_is_a_clear_error(monkeypatch, tmp_path):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(backends.shutil, "which", lambda _: None)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
+        AnthropicBackend("claude-x", ModelConfig(price_in=1, price_out=1))

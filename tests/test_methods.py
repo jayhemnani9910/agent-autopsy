@@ -1,5 +1,10 @@
 from agent_autopsy.llm import LLM, FakeLLM
-from agent_autopsy.methods.baselines import last_agent, random_guess
+from agent_autopsy.methods.baselines import (
+    last_agent,
+    learn_position_priors,
+    position_prior,
+    random_guess,
+)
 from agent_autopsy.methods.whowhen import (
     all_at_once,
     binary_search,
@@ -44,6 +49,41 @@ def test_parse_all_at_once_upstream_format():
     assert parse_all_at_once("no idea").step is None
 
 
+def test_parse_all_at_once_fallback_for_loose_formats():
+    agents = ["DataAnalysis_Expert", "Analysis_Expert", "Verifier"]
+    cases = {
+        "Agent Analysis_Expert:\nStep 4:\nReason": ("Analysis_Expert", 4),
+        "DataAnalysis_Expert: 2  \nReason for Mistake: x": ("DataAnalysis_Expert", 2),
+        "Verifier\n 7\n Verifier trusted a bad count": ("Verifier", 7),
+        "1. **The agent**: `Verifier`\n2. **Step Number**: 3": ("Verifier", 3),
+    }
+    for text, want in cases.items():
+        p = parse_all_at_once(text, agents)
+        assert (p.agent, p.step) == want, text
+    # strict format wins over the fallback, and nothing is guessed without known agents
+    p = parse_all_at_once("Agent Name: Verifier\nStep Number: 9\nVerifier step 2", agents)
+    assert (p.agent, p.step) == ("Verifier", 9)
+    assert parse_all_at_once("Verifier did it").agent is None
+
+
+def test_parse_all_at_once_takes_the_whole_agent_name_when_it_is_known():
+    agents = ["Web", "WebSurfer", "Orchestrator"]
+    assert parse_all_at_once("Agent Name: Web Surfer\nStep Number: 3", agents).agent == "WebSurfer"
+    assert parse_all_at_once("Agent Name: Web\nStep Number: 3", agents).agent == "Web"
+    assert parse_all_at_once("Agent Name: **WebSurfer**", agents).agent == "WebSurfer"
+    strict = parse_all_at_once("Agent Name: Web Surfer", agents, strict=True)
+    assert strict.agent == "Web"  # upstream regex, unchanged
+
+
+def test_parse_all_at_once_strict_keeps_upstream_regexes_only():
+    loose = "Agent Verifier:\nStep 4:\nReason"
+    assert parse_all_at_once(loose, ["Verifier"]).step == 4
+    p = parse_all_at_once(loose, ["Verifier"], strict=True)
+    assert (p.agent, p.step) == (None, None)
+    p = parse_all_at_once("Agent Name: Verifier\nStep Number: 2", strict=True)
+    assert (p.agent, p.step) == ("Verifier", 2)
+
+
 def test_all_at_once_prompt_and_ground_truth_toggle():
     fake = FakeLLM(["Agent Name: Coder\nStep Number: 5\nReason for Mistake: wrong sum"])
     p = all_at_once(make_trace(), LLM(fake))
@@ -54,6 +94,12 @@ def test_all_at_once_prompt_and_ground_truth_toggle():
     assert "Coder: msg 5" in prompt
     all_at_once(make_trace(), LLM(fake), with_ground_truth=False)
     assert "The Answer for the problem is" not in fake.calls[1][1]["content"]
+
+
+def test_all_at_once_on_an_empty_trace_makes_no_call():
+    fake = FakeLLM(["Agent Name: Coder\nStep Number: 0"])
+    p = all_at_once(make_trace(0), LLM(fake))
+    assert (p.agent, p.step) == (None, None) and fake.calls == []
 
 
 def test_step_by_step_stops_at_first_yes():
@@ -82,3 +128,27 @@ def test_binary_search_follows_halves():
 def test_binary_search_ambiguous_is_seeded():
     runs = [binary_search(make_trace(), LLM(FakeLLM(["maybe"])), seed=3).step for _ in range(2)]
     assert runs[0] == runs[1] and 0 <= runs[0] < 8
+
+
+def test_predictions_say_when_the_answer_could_not_be_read():
+    t = make_trace()
+    assert all_at_once(t, LLM(FakeLLM(["Agent Name: Coder\nStep Number: 5"]))).parsed
+    assert not all_at_once(t, LLM(FakeLLM(["I cannot tell."]))).parsed
+    assert step_by_step(t, LLM(FakeLLM(["1. No.", "1. Yes. Reason: x"]))).parsed
+    assert not step_by_step(t, LLM(FakeLLM(["Yes, it is wrong."]))).parsed
+    assert binary_search(t, LLM(FakeLLM(["upper half"]))).parsed
+    assert not binary_search(t, LLM(FakeLLM(["upper half", "unsure"]))).parsed
+
+
+def test_position_prior_learns_the_median_relative_position_per_source():
+    def trace(source, n, gold):
+        steps = [Step(i, f"A{i}", "x") for i in range(n)]
+        return Trace("t", source, "task", steps, [Label(f"A{gold}", gold)])
+
+    dev = [trace("s", 11, 2), trace("s", 5, 1), trace("s", 3, 2), trace("u", 3, 2)]
+    priors = learn_position_priors(dev)
+    assert priors == {"s": 0.25, "u": 1.0, "*": 0.625}
+    p = position_prior(trace("s", 9, 0), priors)
+    assert (p.agent, p.step) == ("A2", 2)
+    assert position_prior(trace("unseen", 9, 0), priors).step == 5  # pooled
+    assert position_prior(trace("s", 0, 0), priors).step is None

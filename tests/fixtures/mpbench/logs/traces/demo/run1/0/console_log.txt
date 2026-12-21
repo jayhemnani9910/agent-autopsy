@@ -1,0 +1,13 @@
+setup noise
+---------- ignored ----------
+SCENARIO.PY STARTING !#!#
+---------- user ----------
+turn 0 text
+---------- MagenticOneOrchestrator ----------
+turn 1 text
+---------- WebSurfer ----------
+turn 2 text
+---------- MagenticOneOrchestrator ----------
+turn 3 text
+---------- Assistant ----------
+turn 4 text
